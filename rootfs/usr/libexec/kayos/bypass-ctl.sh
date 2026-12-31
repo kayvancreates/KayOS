@@ -33,10 +33,37 @@ cleanup_rules() {
 	ip route flush table 200 2>/dev/null || true
 }
 
+ensure_fw_allow() {
+	if [ "$(uci -q get firewall.kayos_bypass_allow)" != "rule" ]; then
+		uci set firewall.kayos_bypass_allow='rule'
+		uci set firewall.kayos_bypass_allow.name='KayOS-Bypass-Allow'
+		uci set firewall.kayos_bypass_allow.family='ipv4'
+		uci set firewall.kayos_bypass_allow.src='lan'
+		uci set firewall.kayos_bypass_allow.dest='wan'
+		uci set firewall.kayos_bypass_allow.proto='all'
+		uci set firewall.kayos_bypass_allow.mark='0x2a'
+		uci set firewall.kayos_bypass_allow.target='ACCEPT'
+		uci commit firewall
+		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+}
+
+remove_fw_allow() {
+	if [ "$(uci -q get firewall.kayos_bypass_allow)" = "rule" ]; then
+		uci -q delete firewall.kayos_bypass_allow || true
+		uci commit firewall
+		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+}
+
 apply_rules() {
 	load_conf
 	cleanup_rules
-	[ "$BYPASS_ENABLED" = "1" ] || return 0
+	if [ "$BYPASS_ENABLED" != "1" ]; then
+		remove_fw_allow
+		return 0
+	fi
+	ensure_fw_allow
 
 	# Setup policy routing table 200 pointing to the physical (non-VPN) uplink gateway
 	gw=""
@@ -123,11 +150,6 @@ apply_rules() {
 		echo "    type filter hook prerouting priority mangle; policy accept;"
 		echo "    iifname \"br-lan\" ip daddr @bypass_v4 meta mark set 0x2a ct mark set 0x2a"
 		echo "    iifname \"br-lan\" ct mark 0x2a meta mark set 0x2a"
-		echo "  }"
-		echo "  chain forward {"
-		echo "    type filter hook forward priority filter - 5; policy accept;"
-		echo "    meta mark 0x2a accept"
-		echo "    ct mark 0x2a accept"
 		echo "  }"
 		echo "}"
 	} > "$nft_file"
