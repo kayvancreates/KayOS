@@ -1,3 +1,5 @@
 firmware-cache/
 .DS_Store
 *.log
+CLAUDE.local.md
+.claude/settings.local.json
