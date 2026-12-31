@@ -1,0 +1,63 @@
+name: Deploy Live Demo (GitHub Pages)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build static Live Demo site from rootfs/www
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp -R rootfs/www/. _site/
+          rm -rf _site/luci-static
+
+          # Rewrite root-relative paths for GitHub Pages subpath (/KayOS/) and enable Demo Mode
+          python3 - <<'PY'
+          from pathlib import Path
+
+          idx = Path("_site/index.html")
+          html = idx.read_text(encoding="utf-8")
+          html = html.replace('href="/', 'href="./').replace('src="/', 'src="./')
+          html = html.replace(
+              '<script type="module" src="./kayos/app.js"></script>',
+              '<script>window.KAYOS_DEMO = true;</script>\n  <script type="module" src="./kayos/app.js"></script>'
+          )
+          idx.write_text(html, encoding="utf-8")
+
+          man = Path("_site/manifest.webmanifest")
+          mtxt = man.read_text(encoding="utf-8")
+          mtxt = mtxt.replace('"start_url": "/"', '"start_url": "./"').replace('"/kayos/', '"./kayos/')
+          man.write_text(mtxt, encoding="utf-8")
+          PY
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

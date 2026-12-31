@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build KayOS release archive
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist
+          tar -czf "dist/kayos-${TAG}.tar.gz" \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='dist' \
+            --exclude='docs/assets' \
+            --exclude='firmware-cache' \
+            rootfs scripts install.sh uninstall.sh README.md LICENSE
+          (cd dist && sha256sum "kayos-${TAG}.tar.gz" > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/kayos-*.tar.gz
+            dist/SHA256SUMS.txt

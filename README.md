@@ -9,10 +9,16 @@
 **Your router shouldn't feel like a 2004 enterprise firewall.**  
 KayOS transforms any OpenWrt router into a calm, ultra-fast, offline-first **Frosted-Glass Daily Hub** — built natively on `uhttpd`, `ubus`, and `rpcd-mod-ucode` with zero Node.js, Python, or Docker overhead.
 
-[![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10%20%7C%2025.12%2B-007AFF?style=for-the-badge)](https://openwrt.org/)
-[![Zero CDNs](https://img.shields.io/badge/100%25%20Offline-Zero%20CDNs-34C759?style=for-the-badge)](#architecture--security)
-[![PWA Ready](https://img.shields.io/badge/iOS%20%26%20Android-PWA%20Ready-5856D6?style=for-the-badge)](#mobile-pwa--instant-wi-fi-qr)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Try%20Interactive%20UI-007AFF?style=for-the-badge)](https://kayvancreates.github.io/KayOS/)
+[![CI](https://img.shields.io/github/actions/workflow/status/kayvancreates/KayOS/ci.yml?style=for-the-badge&label=CI)](https://github.com/kayvancreates/KayOS/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kayvancreates/KayOS?style=for-the-badge&color=5856D6)](https://github.com/kayvancreates/KayOS/releases)
+[![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10%20%7C%2025.12%2B-34C759?style=for-the-badge)](https://openwrt.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-ff9500?style=for-the-badge)](LICENSE)
+
+<br />
+
+### ✨ [Launch Interactive Live Demo (No Router Required) ↗](https://kayvancreates.github.io/KayOS/)
+*Test Dark/Light mode, English ↔ Persian RTL, Edit Mode & Widgets, Wi-Fi QR, Per-Device VPN Routing, and Standard User Mode right in your browser.*
 
 <br />
 
@@ -121,6 +127,18 @@ opkg install umdns openvpn-openssl wireguard-tools sing-box etherwake
 - **Advanced KayOS (LuCI):** `http://kayos.local/cgi-bin/luci/`
 
 > **Tip for iPhone:** Open `http://kayos.local` in Safari → tap **Share** → **Add to Home Screen** to install KayOS as a full-screen native-feeling app.
+
+---
+
+## Uninstall (Restore Stock OpenWrt LuCI)
+
+KayOS is 100% reversible. To cleanly uninstall KayOS and restore OpenWrt's original LuCI interface in one command:
+
+```sh
+sh -c "$(wget -qO- https://raw.githubusercontent.com/kayvancreates/KayOS/main/uninstall.sh)"
+```
+
+*(Your saved VPN profiles & configs in `/etc/kayos/` are kept safe by default; pass `--purge` to delete them as well.)*
 
 ---
 

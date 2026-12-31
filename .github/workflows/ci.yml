@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint:
+    name: Shell, JS, JSON & ucode Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: POSIX sh syntax & ShellCheck (ash/BusyBox safe)
+        run: |
+          SCRIPTS="install.sh uninstall.sh scripts/deploy.sh scripts/install-openvpn-offline.sh scripts/install-vpn-extras-offline.sh rootfs/usr/libexec/kayos/*.sh rootfs/etc/init.d/kayos-* rootfs/etc/hotplug.d/iface/95-kayos-bypass"
+          for s in $SCRIPTS; do
+            echo "sh -n $s"
+            sh -n "$s"
+          done
+          shellcheck --severity=error --shell=sh $SCRIPTS
+
+      - name: JavaScript ES Module syntax check
+        run: |
+          for f in rootfs/www/kayos/*.js; do
+            echo "node --check $f"
+            node --check "$f"
+          done
+
+      - name: JSON validation
+        run: |
+          for j in rootfs/usr/share/rpcd/acl.d/kayos.json rootfs/www/manifest.webmanifest rootfs/etc/umdns/kayos.json; do
+            echo "json.tool $j"
+            python3 -m json.tool "$j" >/dev/null
+          done
+
+      - name: OpenWrt ucode compatibility audit
+        run: |
+          if grep -nE 'const[[:space:]]*\{|let[[:space:]]*\{|/\S*\\[sdSb]|/\S*\(\?:' rootfs/usr/share/rpcd/ucode/kayos; then
+            echo "Error: ucode-incompatible ES6 destructuring or PCRE regex detected!"
+            exit 1
+          fi
+          echo "ucode/kayos passed strictness audit"

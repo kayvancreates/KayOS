@@ -7,6 +7,20 @@ let rpcId = 1;
 let sessionId = sessionStorage.getItem(SID_KEY) || ZERO_SID;
 let currentRole = sessionStorage.getItem(ROLE_KEY) || 'admin';
 let onAuthExpired = null;
+let demoModPromise = null;
+
+export function isDemoMode() {
+  if (typeof window === 'undefined') return false;
+  if (window.KAYOS_DEMO === true) return true;
+  const h = window.location.hostname || '';
+  if (h.endsWith('.github.io')) return true;
+  return new URLSearchParams(window.location.search).get('demo') === '1';
+}
+
+function getDemo() {
+  if (!demoModPromise) demoModPromise = import('./demo-api.js');
+  return demoModPromise;
+}
 
 export function setAuthExpiredHandler(fn) {
   onAuthExpired = fn;
@@ -65,10 +79,18 @@ async function ubusRaw(sid, object, method, params = {}) {
 }
 
 export async function probe() {
+  if (isDemoMode()) return (await getDemo()).demoProbe();
   return ubusRaw(ZERO_SID, 'kayos', 'probe', {});
 }
 
 export async function login(password = '', username = 'root') {
+  if (isDemoMode()) {
+    const res = await (await getDemo()).demoLogin(password, username);
+    sessionId = res.ubus_rpc_session;
+    sessionStorage.setItem(SID_KEY, sessionId);
+    setRole(username === 'user' ? 'member' : 'admin');
+    return res;
+  }
   const res = await ubusRaw(ZERO_SID, 'session', 'login', {
     username: username || 'root',
     password
@@ -81,5 +103,6 @@ export async function login(password = '', username = 'root') {
 }
 
 export async function call(method, params = {}) {
+  if (isDemoMode()) return (await getDemo()).demoCall(method, params, currentRole);
   return ubusRaw(sessionId, 'kayos', method, params);
 }

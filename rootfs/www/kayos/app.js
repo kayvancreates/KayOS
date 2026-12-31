@@ -1748,7 +1748,9 @@ function renderSystem() {
         </div>
         <div class="card-sub">${t('pwaHint')}</div>
         <div class="row-gap" style="margin-top:4px;">
-          <a class="btn" href="/cgi-bin/luci/" target="_blank" rel="noopener">${t('openLuci')} ↗</a>
+          ${api.isDemoMode()
+            ? `<button type="button" class="btn" data-action="demo-luci-info">${t('openLuci')} ↗</button>`
+            : `<a class="btn" href="/cgi-bin/luci/" target="_blank" rel="noopener">${t('openLuci')} ↗</a>`}
           ${infoTip('tipLuci')}
           <button type="button" class="btn btn-danger" data-action="reboot">${t('rebootBtn')}</button>
         </div>
@@ -2188,7 +2190,7 @@ function render() {
   <div class="shell">
     <header class="topbar">
       <div class="brand-wrap">
-        <img src="/kayos/favicon.svg" alt="KayOS" style="width:42px;height:42px;border-radius:14px;box-shadow:0 8px 22px rgba(10,132,255,0.32);flex-shrink:0;" />
+        <img src="kayos/favicon.svg" alt="KayOS" style="width:42px;height:42px;border-radius:14px;box-shadow:0 8px 22px rgba(10,132,255,0.32);flex-shrink:0;" />
         <div style="min-width:0;">
           <div class="brand-title">${t('brand')} ${isMember ? `<span class="badge badge-blue">👤 ${t('memberBadge')}</span>` : `<span class="badge badge-green">v1.3</span>`}</div>
           <div class="brand-sub">${isMember ? t('memberWelcome') : `${esc(sys.model || 'OpenWrt')} • ${esc(sys.hostname || 'KayOS')}`}</div>
@@ -2202,6 +2204,13 @@ function render() {
         <button type="button" class="btn" data-action="logout">${t('logout')}</button>
       </div>
     </header>
+
+    ${api.isDemoMode() ? `
+      <div class="banner" style="background:var(--blue-soft);border-color:rgba(0,122,255,0.35);">
+        <span>✨ <strong>KayOS Live Demo</strong> — ${state.lang === 'fa' ? 'دموی تعاملی بدون نیاز به روتر (برای تست حالت کاربر عادی، خروج بزن!)' : 'Interactive demo (no router needed — click Sign Out to try Standard User Mode!)'}</span>
+        <a class="btn btn-primary" style="padding:5px 12px;font-size:12px;" href="https://github.com/kayvancreates/KayOS" target="_blank" rel="noopener">GitHub ★</a>
+      </div>
+    ` : ''}
 
     ${!isMember && sys.needs_password ? `
       <div class="banner">
@@ -3171,6 +3180,8 @@ function bindEvents() {
         } else if (act === 'check-update') {
           state.updateInfo = await api.call('systemCheckUpdate');
           render();
+        } else if (act === 'demo-luci-info') {
+          toast(state.lang === 'fa' ? 'بخش Advanced KayOS (LuCI) روی روتر واقعی OpenWrt در دسترس است' : 'Advanced KayOS (LuCI) is available on a real OpenWrt router');
         } else if (act === 'do-update') {
           const res = await api.call('systemDoUpdate');
           if (!res.ok) throw new Error(res.error || 'Update failed');
@@ -3370,7 +3381,7 @@ async function boot() {
         api.setRole('member');
         state.authed = true;
       }
-    } else if (state.probe && state.probe.needs_password && !sessionStorage.getItem('kayos_logged_out')) {
+    } else if ((api.isDemoMode() || (state.probe && state.probe.needs_password)) && !sessionStorage.getItem('kayos_logged_out')) {
       await api.login('', 'root');
       state.role = 'admin';
       state.authed = true;
