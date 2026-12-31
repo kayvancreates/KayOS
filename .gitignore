@@ -3,3 +3,4 @@ firmware-cache/
 *.log
 CLAUDE.local.md
 .claude/settings.local.json
+CLAUDE.md
