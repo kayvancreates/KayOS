@@ -4,8 +4,22 @@ set -eu
 CONF="/etc/kayos/bypass.conf"
 BYPASS_DIR="/etc/kayos/bypass"
 GIT_CIDRS="$BYPASS_DIR/git-cidrs.txt"
+GIT_DOMAINS="$BYPASS_DIR/git-domains.txt"
 CUSTOM_FILE="$BYPASS_DIR/custom.txt"
 DEFAULT_URL="https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt"
+DNSMASQ_CONF_DIR="$(uci -q get dhcp.@dnsmasq[0].confdir || echo /tmp/dnsmasq.d)"
+DNSMASQ_BYPASS_CONF="${DNSMASQ_CONF_DIR}/kayos-bypass-domains.conf"
+
+has_dnsmasq_nftset() {
+	dnsmasq --version 2>&1 | grep -q ' nftset'
+}
+
+remove_dnsmasq_domains() {
+	if [ -f "$DNSMASQ_BYPASS_CONF" ]; then
+		rm -f "$DNSMASQ_BYPASS_CONF"
+		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	fi
+}
 
 mkdir -p "$BYPASS_DIR"
 
@@ -61,6 +75,7 @@ apply_rules() {
 	cleanup_rules
 	if [ "$BYPASS_ENABLED" != "1" ]; then
 		remove_fw_allow
+		remove_dnsmasq_domains
 		return 0
 	fi
 	ensure_fw_allow
@@ -146,9 +161,15 @@ apply_rules() {
 		awk '{printf "      %s,\n", $1}' "$tmp_list"
 		echo "    }"
 		echo "  }"
+		echo "  set bypass_dyn_v4 {"
+		echo "    type ipv4_addr"
+		echo "    flags timeout"
+		echo "    timeout 1h"
+		echo "  }"
 		echo "  chain prerouting {"
 		echo "    type filter hook prerouting priority mangle; policy accept;"
 		echo "    iifname \"br-lan\" ip daddr @bypass_v4 meta mark set 0x2a ct mark set 0x2a"
+		echo "    iifname \"br-lan\" ip daddr @bypass_dyn_v4 meta mark set 0x2a ct mark set 0x2a"
 		echo "    iifname \"br-lan\" ct mark 0x2a meta mark set 0x2a"
 		echo "  }"
 		echo "}"
@@ -156,6 +177,33 @@ apply_rules() {
 
 	nft -f "$nft_file"
 	rm -f "$nft_file" "$tmp_list"
+
+	# Populate dnsmasq-full nftset rules for Iran-hosted domains (e.g. bootmortis/iran-hosted-domains)
+	if has_dnsmasq_nftset && [ -s "$GIT_DOMAINS" ]; then
+		mkdir -p "$DNSMASQ_CONF_DIR"
+		tmp_dns="/tmp/kayos-bypass-domains.tmp"
+		{
+			echo "nftset=/ir/4#inet#kayos_bypass#bypass_dyn_v4"
+			awk '
+				BEGIN { n=0; line="" }
+				/^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/ {
+					line = line "/" $0
+					n++
+					if (n >= 40) {
+						print "nftset=" line "/4#inet#kayos_bypass#bypass_dyn_v4"
+						n=0; line=""
+					}
+				}
+				END {
+					if (n > 0) print "nftset=" line "/4#inet#kayos_bypass#bypass_dyn_v4"
+				}
+			' "$GIT_DOMAINS"
+		} > "$tmp_dns"
+		mv "$tmp_dns" "$DNSMASQ_BYPASS_CONF"
+		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	elif [ -f "$DNSMASQ_BYPASS_CONF" ]; then
+		rm -f "$DNSMASQ_BYPASS_CONF"
+	fi
 }
 
 update_list() {
@@ -171,22 +219,40 @@ update_list() {
 	rm -f "$tmp_dl" "$tmp_clean"
 
 	if command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch -q -T 20 -O "$tmp_dl" "$url" || { rm -f "$tmp_dl"; echo "Download failed (check internet connection)" >&2; exit 1; }
+		uclient-fetch -q -T 30 -O "$tmp_dl" "$url" || { rm -f "$tmp_dl"; echo "Download failed (check internet connection)" >&2; exit 1; }
 	else
-		wget -q -T 20 -O "$tmp_dl" "$url" || { rm -f "$tmp_dl"; echo "Download failed (check internet connection)" >&2; exit 1; }
+		wget -q -T 30 -O "$tmp_dl" "$url" || { rm -f "$tmp_dl"; echo "Download failed (check internet connection)" >&2; exit 1; }
 	fi
 
+	# 1. Check if downloaded file is an IPv4 CIDR list (e.g., Chocolate4U, ipverse)
 	grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' "$tmp_dl" | sort -u > "$tmp_clean" || true
+	count="$(wc -l < "$tmp_clean" | tr -d ' ')"
+	if [ "$count" -ge 10 ]; then
+		rm -f "$tmp_dl"
+		mv "$tmp_clean" "$GIT_CIDRS"
+		UPDATED_AT="$(date +%s)"
+		save_conf
+		apply_rules
+		echo "OK:$count"
+		return 0
+	fi
+
+	# 2. Otherwise parse as domain list (e.g., bootmortis/iran-hosted-domains domains.txt / clash_rules_other.txt)
+	sed 's/\r$//; s/#.*//; s/^[ \t]*//; s/[ \t]*$//; s/^+\.//; s/^\.//' "$tmp_dl" \
+		| grep -E '^[A-Za-z0-9]([A-Za-z0-9-]*\.)+[A-Za-z]{2,}$' \
+		| grep -vE '\.ir$' \
+		| tr 'A-Z' 'a-z' \
+		| sort -u > "$tmp_clean" || true
 	rm -f "$tmp_dl"
 
 	count="$(wc -l < "$tmp_clean" | tr -d ' ')"
 	if [ "$count" -lt 10 ]; then
 		rm -f "$tmp_clean"
-		echo "Downloaded list contained fewer than 10 valid IPv4 CIDRs" >&2
+		echo "Downloaded list contained fewer than 10 valid CIDRs or domains" >&2
 		exit 1
 	fi
 
-	mv "$tmp_clean" "$GIT_CIDRS"
+	mv "$tmp_clean" "$GIT_DOMAINS"
 	UPDATED_AT="$(date +%s)"
 	save_conf
 	apply_rules

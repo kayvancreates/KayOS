@@ -20,8 +20,9 @@ const DONATE_URL = '';
 const CREATOR_URL = 'https://github.com/Kayvancreates';
 const BUG_EMAIL = 'kayvancreates@gmail.com';
 const BYPASS_PRESETS = [
-  { label: 'Chocolate4U (Iran)', url: 'https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt' },
-  { label: 'ipverse (Iran)', url: 'https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ir/ipv4-aggregated.txt' }
+  { label: 'Chocolate4U (Iran IPs)', url: 'https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt' },
+  { label: 'bootmortis (Iran Domains)', url: 'https://github.com/bootmortis/iran-hosted-domains/releases/latest/download/clash_rules_other.txt' },
+  { label: 'ipverse (Iran IPs)', url: 'https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ir/ipv4-aggregated.txt' }
 ];
 
 const appEl = document.getElementById('app');
@@ -1493,12 +1494,18 @@ function renderVpn() {
       </div>
       <div class="row-gap">
         <span class="badge ${bp.active_in_nft ? 'badge-green' : 'badge-muted'}">${bp.git_count || 0} ${t('bypassRulesCount')}</span>
+        ${bp.domain_count > 0 ? `<span class="badge ${bp.has_nftset ? 'badge-blue' : 'badge-muted'}">+${bp.domain_count.toLocaleString()} ${t('bypassDomainsCount')}</span>` : ''}
         <label class="row-gap" style="cursor:pointer;">
           <input id="bypass-enabled" type="checkbox" ${bp.enabled ? 'checked' : ''} />
           <span style="font-size:13px;font-weight:600;">${t('bypassEnabled')}</span>
         </label>
       </div>
     </div>
+
+    ${bp.domain_count > 0 && !bp.has_nftset ? `
+      <div class="banner" style="padding:9px 12px;font-size:12px;">
+        <span>⚠️ ${t('bypassNeedDnsmasqFull')}</span>
+      </div>` : ''}
 
     <div class="row-gap">
       ${BYPASS_PRESETS.map(p => `<button type="button" class="btn" data-bypass-preset="${esc(p.url)}">${esc(p.label)}</button>`).join('')}

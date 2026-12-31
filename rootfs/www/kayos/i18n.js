@@ -334,7 +334,9 @@ export const STRINGS = {
     themeLabel: 'حالت نمایش',
     quickControlsTitle: 'کنترل سریع',
     myWidgetsTitle: 'ویجت‌های من',
-    switchThemeTip: 'تغییر حالت روشن / تاریک'
+    switchThemeTip: 'تغییر حالت روشن / تاریک',
+    bypassDomainsCount: 'دامنه ایرانی',
+    bypassNeedDnsmasqFull: 'برای فعال شدن لیست دامنه‌های bootmortis روی روتر دستور apk del dnsmasq && apk add dnsmasq-full را اجرا کن'
   },
   en: {
     brand: 'KayOS',
@@ -671,6 +673,8 @@ export const STRINGS = {
     themeLabel: 'Color Theme',
     quickControlsTitle: 'Quick Controls',
     myWidgetsTitle: 'My Widgets',
-    switchThemeTip: 'Toggle Light / Dark theme'
+    switchThemeTip: 'Toggle Light / Dark theme',
+    bypassDomainsCount: 'Iran domains',
+    bypassNeedDnsmasqFull: 'Run apk del dnsmasq && apk add dnsmasq-full on the router to activate domain-based nftset bypass'
   }
 };
