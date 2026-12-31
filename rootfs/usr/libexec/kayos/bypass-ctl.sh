@@ -38,18 +38,45 @@ apply_rules() {
 	cleanup_rules
 	[ "$BYPASS_ENABLED" = "1" ] || return 0
 
-	# Setup policy routing table 200 pointing to the physical (non-tun) uplink gateway
-	def_line="$(ip -4 route show default | grep -v ' dev tun' | head -n 1 || true)"
+	# Setup policy routing table 200 pointing to the physical (non-VPN) uplink gateway
+	gw=""
+	dev=""
+	def_line="$(ip -4 route show default | grep -Ev ' dev (tun|wg|kayos_wg)' | head -n 1 || true)"
 	if [ -n "$def_line" ]; then
 		gw="$(echo "$def_line" | awk '{for(i=1;i<=NF;i++) if($i=="via") print $(i+1)}')"
 		dev="$(echo "$def_line" | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}')"
-		if [ -n "$gw" ] && [ -n "$dev" ]; then
-			ip -4 route show dev br-lan | while read -r r; do
-				[ -n "$r" ] && ip route replace $r dev br-lan table 200 2>/dev/null || true
-			done
-			ip route replace default via "$gw" dev "$dev" table 200 2>/dev/null || true
-			ip rule add fwmark 0x2a lookup 200 prio 100 2>/dev/null || true
-		fi
+	fi
+
+	# Fallback: query ubus for wwan/wan gateway if main table default was replaced by VPN
+	if [ -z "$gw" ] || [ -z "$dev" ]; then
+		for iface in wwan wan; do
+			info="$(ubus call "network.interface.${iface}" status 2>/dev/null || true)"
+			[ -n "$info" ] || continue
+			found_dev="$(echo "$info" | awk -F'"' '/"l3_device":/{print $4; exit}')"
+			found_gw="$(echo "$info" | awk -F'"' '/"nexthop":/{print $4; exit}')"
+			if [ -n "$found_dev" ] && [ -n "$found_gw" ] && [ "$found_gw" != "0.0.0.0" ]; then
+				dev="$found_dev"
+				gw="$found_gw"
+				break
+			fi
+		done
+	fi
+
+	if [ -n "$gw" ] && [ -n "$dev" ]; then
+		# Switch to loose rp_filter (2) so return packets from bypassed sites via wan/wwan
+		# are NOT silently dropped while VPN owns the main default route.
+		sysctl -w net.ipv4.conf.all.rp_filter=2 >/dev/null 2>&1 || true
+		sysctl -w net.ipv4.conf.default.rp_filter=2 >/dev/null 2>&1 || true
+		sysctl -w "net.ipv4.conf.${dev}.rp_filter=2" >/dev/null 2>&1 || true
+
+		ip -4 route show dev br-lan | while read -r r; do
+			[ -n "$r" ] && ip route replace $r dev br-lan table 200 2>/dev/null || true
+		done
+		ip -4 route show dev "$dev" | grep -v '^default' | while read -r r; do
+			[ -n "$r" ] && ip route replace $r dev "$dev" table 200 2>/dev/null || true
+		done
+		ip route replace default via "$gw" dev "$dev" table 200 2>/dev/null || true
+		ip rule add fwmark 0x2a lookup 200 prio 100 2>/dev/null || true
 	fi
 
 	# Collect valid IPv4 CIDRs from git list + custom list (+ resolve custom domains if online)
@@ -94,7 +121,13 @@ apply_rules() {
 		echo "  }"
 		echo "  chain prerouting {"
 		echo "    type filter hook prerouting priority mangle; policy accept;"
-		echo "    iifname \"br-lan\" ip daddr @bypass_v4 meta mark set 0x2a"
+		echo "    iifname \"br-lan\" ip daddr @bypass_v4 meta mark set 0x2a ct mark set 0x2a"
+		echo "    iifname \"br-lan\" ct mark 0x2a meta mark set 0x2a"
+		echo "  }"
+		echo "  chain forward {"
+		echo "    type filter hook forward priority filter - 5; policy accept;"
+		echo "    meta mark 0x2a accept"
+		echo "    ct mark 0x2a accept"
 		echo "  }"
 		echo "}"
 	} > "$nft_file"

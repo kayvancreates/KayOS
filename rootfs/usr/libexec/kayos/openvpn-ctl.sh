@@ -128,6 +128,7 @@ case "$cmd" in
 		ENABLED=0
 		save_conf
 		/etc/init.d/kayos-vpn stop >/dev/null 2>&1 || true
+		[ -x /usr/libexec/kayos/vpn-dns.sh ] && /usr/libexec/kayos/vpn-dns.sh disable >/dev/null 2>&1 || true
 		apply_killswitch 0
 		[ -x /usr/libexec/kayos/bypass-ctl.sh ] && /usr/libexec/kayos/bypass-ctl.sh refresh-route >/dev/null 2>&1 || true
 		[ -x /usr/libexec/kayos/led-ctl.sh ] && /usr/libexec/kayos/led-ctl.sh apply >/dev/null 2>&1 || true

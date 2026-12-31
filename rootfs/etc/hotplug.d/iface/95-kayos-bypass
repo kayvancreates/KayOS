@@ -2,7 +2,7 @@
 
 [ "$ACTION" = "ifup" ] || exit 0
 case "$INTERFACE" in
-	wan|wwan)
+	wan|wwan|kayos_vpn|kayos_wg)
 		[ -x /usr/libexec/kayos/bypass-ctl.sh ] && /usr/libexec/kayos/bypass-ctl.sh refresh-route >/dev/null 2>&1 &
 		;;
 esac

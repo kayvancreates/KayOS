@@ -6,7 +6,7 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 ROOTFS_DIR="$SCRIPT_DIR/../rootfs"
 
 echo "Backing up original LuCI index.html (if first install) on $TARGET..."
-ssh -o BatchMode=yes "$TARGET" '
+ssh "$TARGET" '
 if [ -f /www/index.html ] && [ ! -f /www/index.html.luci.bak ]; then
   cp /www/index.html /www/index.html.luci.bak
 fi
@@ -14,12 +14,12 @@ mkdir -p /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/si
 '
 
 echo "Deploying KayOS rootfs to $TARGET..."
-COPYFILE_DISABLE=1 tar -C "$ROOTFS_DIR" -cf - . | ssh -o BatchMode=yes "$TARGET" "tar -C / -xf -"
+COPYFILE_DISABLE=1 tar -C "$ROOTFS_DIR" -cf - . | ssh "$TARGET" "tar -C / -xf -"
 
 echo "Setting permissions, hostname, and restarting rpcd & uhttpd..."
-ssh -o BatchMode=yes "$TARGET" '
+ssh "$TARGET" '
 set -eu
-chmod 0755 /usr/libexec/kayos/openvpn-ctl.sh /usr/libexec/kayos/bypass-ctl.sh /usr/libexec/kayos/led-ctl.sh /usr/libexec/kayos/timer-tick.sh /usr/libexec/kayos/vpn-engines.sh /etc/init.d/kayos-vpn /etc/init.d/kayos-singbox /etc/hotplug.d/iface/95-kayos-bypass
+chmod 0755 /usr/libexec/kayos/openvpn-ctl.sh /usr/libexec/kayos/bypass-ctl.sh /usr/libexec/kayos/led-ctl.sh /usr/libexec/kayos/timer-tick.sh /usr/libexec/kayos/vpn-engines.sh /usr/libexec/kayos/vpn-dns.sh /usr/libexec/kayos/vpn-up.sh /usr/libexec/kayos/vpn-down.sh /etc/init.d/kayos-vpn /etc/init.d/kayos-singbox /etc/hotplug.d/iface/95-kayos-bypass
 chmod 0644 /usr/share/rpcd/ucode/kayos /usr/share/rpcd/acl.d/kayos.json
 chmod 0700 /etc/kayos /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/singbox
 touch /etc/crontabs/root

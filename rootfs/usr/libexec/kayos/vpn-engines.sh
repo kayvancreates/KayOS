@@ -4,6 +4,7 @@ set -eu
 OVPN_CTL="/usr/libexec/kayos/openvpn-ctl.sh"
 BYPASS_CTL="/usr/libexec/kayos/bypass-ctl.sh"
 LED_CTL="/usr/libexec/kayos/led-ctl.sh"
+VPN_DNS="/usr/libexec/kayos/vpn-dns.sh"
 WG_DIR="/etc/kayos/wireguard"
 SB_DIR="/etc/kayos/singbox"
 SB_CONF="/etc/kayos/singbox.conf"
@@ -26,6 +27,7 @@ stop_all() {
 		uci commit network
 		ifdown kayos_wg >/dev/null 2>&1 || true
 	fi
+	[ -x "$VPN_DNS" ] && "$VPN_DNS" disable >/dev/null 2>&1 || true
 }
 
 ensure_vpn_fw_net() {
@@ -80,6 +82,18 @@ uci.commit('network');
 		chmod 600 /etc/kayos/wg.conf
 		/etc/init.d/network reload >/dev/null 2>&1 || true
 		ifup kayos_wg >/dev/null 2>&1 || true
+		(
+			i=0
+			while [ "$i" -lt 6 ]; do
+				if ip link show dev kayos_wg 2>/dev/null | grep -q 'UP'; then
+					[ -x "$VPN_DNS" ] && "$VPN_DNS" enable
+					[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route
+					break
+				fi
+				sleep 1
+				i=$((i + 1))
+			done
+		) >/dev/null 2>&1 &
 		[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route >/dev/null 2>&1 || true
 		[ -x "$LED_CTL" ] && "$LED_CTL" apply >/dev/null 2>&1 || true
 		;;
@@ -89,6 +103,7 @@ uci.commit('network');
 			uci commit network
 			ifdown kayos_wg >/dev/null 2>&1 || true
 		fi
+		[ -x "$VPN_DNS" ] && "$VPN_DNS" disable >/dev/null 2>&1 || true
 		[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route >/dev/null 2>&1 || true
 		[ -x "$LED_CTL" ] && "$LED_CTL" apply >/dev/null 2>&1 || true
 		;;
@@ -105,6 +120,18 @@ EOF
 		chmod 600 "$SB_CONF"
 		/etc/init.d/kayos-singbox enable >/dev/null 2>&1 || true
 		/etc/init.d/kayos-singbox restart >/dev/null 2>&1 || true
+		(
+			i=0
+			while [ "$i" -lt 6 ]; do
+				if [ -d /sys/class/net/tun0 ]; then
+					[ -x "$VPN_DNS" ] && "$VPN_DNS" enable
+					[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route
+					break
+				fi
+				sleep 1
+				i=$((i + 1))
+			done
+		) >/dev/null 2>&1 &
 		[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route >/dev/null 2>&1 || true
 		[ -x "$LED_CTL" ] && "$LED_CTL" apply >/dev/null 2>&1 || true
 		;;
@@ -115,6 +142,7 @@ SB_ACTIVE_ID=''
 EOF
 		chmod 600 "$SB_CONF"
 		/etc/init.d/kayos-singbox stop >/dev/null 2>&1 || true
+		[ -x "$VPN_DNS" ] && "$VPN_DNS" disable >/dev/null 2>&1 || true
 		[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route >/dev/null 2>&1 || true
 		[ -x "$LED_CTL" ] && "$LED_CTL" apply >/dev/null 2>&1 || true
 		;;
