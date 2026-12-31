@@ -1,0 +1,8 @@
+#!/bin/sh
+
+[ "$ACTION" = "ifup" ] || exit 0
+case "$INTERFACE" in
+	wan|wwan)
+		[ -x /usr/libexec/kayos/bypass-ctl.sh ] && /usr/libexec/kayos/bypass-ctl.sh refresh-route >/dev/null 2>&1 &
+		;;
+esac

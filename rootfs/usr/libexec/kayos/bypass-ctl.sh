@@ -1,0 +1,157 @@
+#!/bin/sh
+set -eu
+
+CONF="/etc/kayos/bypass.conf"
+BYPASS_DIR="/etc/kayos/bypass"
+GIT_CIDRS="$BYPASS_DIR/git-cidrs.txt"
+CUSTOM_FILE="$BYPASS_DIR/custom.txt"
+DEFAULT_URL="https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt"
+
+mkdir -p "$BYPASS_DIR"
+
+load_conf() {
+	BYPASS_ENABLED=0
+	BYPASS_URL="$DEFAULT_URL"
+	UPDATED_AT=0
+	if [ -f "$CONF" ]; then
+		. "$CONF"
+	fi
+}
+
+save_conf() {
+	cat > "$CONF" <<EOF
+BYPASS_ENABLED=${BYPASS_ENABLED}
+BYPASS_URL='${BYPASS_URL}'
+UPDATED_AT=${UPDATED_AT}
+EOF
+	chmod 600 "$CONF"
+}
+
+cleanup_rules() {
+	nft delete table inet kayos_bypass 2>/dev/null || true
+	ip rule del fwmark 0x2a lookup 200 prio 100 2>/dev/null || true
+	ip route flush table 200 2>/dev/null || true
+}
+
+apply_rules() {
+	load_conf
+	cleanup_rules
+	[ "$BYPASS_ENABLED" = "1" ] || return 0
+
+	# Setup policy routing table 200 pointing to the physical (non-tun) uplink gateway
+	def_line="$(ip -4 route show default | grep -v ' dev tun' | head -n 1 || true)"
+	if [ -n "$def_line" ]; then
+		gw="$(echo "$def_line" | awk '{for(i=1;i<=NF;i++) if($i=="via") print $(i+1)}')"
+		dev="$(echo "$def_line" | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}')"
+		if [ -n "$gw" ] && [ -n "$dev" ]; then
+			ip -4 route show dev br-lan | while read -r r; do
+				[ -n "$r" ] && ip route replace $r dev br-lan table 200 2>/dev/null || true
+			done
+			ip route replace default via "$gw" dev "$dev" table 200 2>/dev/null || true
+			ip rule add fwmark 0x2a lookup 200 prio 100 2>/dev/null || true
+		fi
+	fi
+
+	# Collect valid IPv4 CIDRs from git list + custom list (+ resolve custom domains if online)
+	tmp_list="/tmp/kayos-bypass-cidrs.tmp"
+	: > "$tmp_list"
+
+	if [ -f "$GIT_CIDRS" ]; then
+		grep -oE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "$GIT_CIDRS" >> "$tmp_list" || true
+	fi
+
+	if [ -f "$CUSTOM_FILE" ]; then
+		while IFS= read -r raw || [ -n "$raw" ]; do
+			item="$(echo "$raw" | tr -d '\r' | sed 's/^[ \t]*//;s/[ \t]*$//')"
+			[ -z "$item" ] && continue
+			case "$item" in
+				\#*) continue ;;
+			esac
+			if echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'; then
+				echo "$item" >> "$tmp_list"
+			elif echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+				echo "${item}/32" >> "$tmp_list"
+			elif echo "$item" | grep -qE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+				nslookup "$item" 2>/dev/null | awk '/^Address [0-9]+: /{print $3}' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$' | sed 's|$|/32|' >> "$tmp_list" || true
+			fi
+		done < "$CUSTOM_FILE"
+	fi
+
+	sort -u "$tmp_list" -o "$tmp_list"
+	count="$(wc -l < "$tmp_list" | tr -d ' ')"
+	[ "$count" -gt 0 ] || { rm -f "$tmp_list"; return 0; }
+
+	nft_file="/tmp/kayos-bypass.nft"
+	{
+		echo "table inet kayos_bypass {"
+		echo "  set bypass_v4 {"
+		echo "    type ipv4_addr"
+		echo "    flags interval"
+		echo "    auto-merge"
+		echo "    elements = {"
+		awk '{printf "      %s,\n", $1}' "$tmp_list"
+		echo "    }"
+		echo "  }"
+		echo "  chain prerouting {"
+		echo "    type filter hook prerouting priority mangle; policy accept;"
+		echo "    iifname \"br-lan\" ip daddr @bypass_v4 meta mark set 0x2a"
+		echo "  }"
+		echo "}"
+	} > "$nft_file"
+
+	nft -f "$nft_file"
+	rm -f "$nft_file" "$tmp_list"
+}
+
+update_list() {
+	load_conf
+	url="${BYPASS_URL:-$DEFAULT_URL}"
+	case "$url" in
+		https://*) ;;
+		*) echo "Only https:// URLs are allowed" >&2; exit 1 ;;
+	esac
+
+	tmp_dl="/tmp/kayos-bypass-dl.tmp"
+	tmp_clean="/tmp/kayos-bypass-clean.tmp"
+	rm -f "$tmp_dl" "$tmp_clean"
+
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -T 20 -O "$tmp_dl" "$url" || { rm -f "$tmp_dl"; echo "Download failed (check internet connection)" >&2; exit 1; }
+	else
+		wget -q -T 20 -O "$tmp_dl" "$url" || { rm -f "$tmp_dl"; echo "Download failed (check internet connection)" >&2; exit 1; }
+	fi
+
+	grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' "$tmp_dl" | sort -u > "$tmp_clean" || true
+	rm -f "$tmp_dl"
+
+	count="$(wc -l < "$tmp_clean" | tr -d ' ')"
+	if [ "$count" -lt 10 ]; then
+		rm -f "$tmp_clean"
+		echo "Downloaded list contained fewer than 10 valid IPv4 CIDRs" >&2
+		exit 1
+	fi
+
+	mv "$tmp_clean" "$GIT_CIDRS"
+	UPDATED_AT="$(date +%s)"
+	save_conf
+	apply_rules
+	echo "OK:$count"
+}
+
+cmd="${1:-}"
+case "$cmd" in
+	apply)
+		apply_rules
+		;;
+	update)
+		update_list
+		;;
+	refresh-route)
+		load_conf
+		[ "$BYPASS_ENABLED" = "1" ] && apply_rules || true
+		;;
+	*)
+		echo "usage: $0 {apply|update|refresh-route}" >&2
+		exit 1
+		;;
+esac

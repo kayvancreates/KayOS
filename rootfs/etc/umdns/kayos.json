@@ -1,0 +1,7 @@
+{
+  "kayos_http": {
+    "service": "_http._tcp.local",
+    "port": 80,
+    "txt": ["path=/", "os=KayOS"]
+  }
+}

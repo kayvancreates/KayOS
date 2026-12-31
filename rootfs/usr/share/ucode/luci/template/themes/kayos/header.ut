@@ -1,0 +1,103 @@
+{#
+ KayOS Advanced Theme (Glass UI) — based on OpenWrt LuCI Bootstrap
+ Created by @Kayvancreates
+-#}
+
+{%
+	import { getuid, getspnam } from 'luci.core';
+
+	const boardinfo = ubus.call('system', 'board');
+	http.prepare_content('text/html; charset=UTF-8');
+-%}
+
+<!DOCTYPE html>
+<html lang="{{ dispatcher.lang }}" data-theme="dark" data-darkmode="true">
+	<head>
+		<meta charset="utf-8">
+		<title>{{ striptags(`Advanced KayOS${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
+		<script>
+			(function() {
+				var saved = localStorage.getItem('kayos_theme');
+				var mode = (saved === 'light' || saved === 'dark')
+					? saved
+					: (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+				var root = document.documentElement;
+				root.setAttribute('data-theme', mode);
+				root.setAttribute('data-darkmode', mode === 'dark' ? 'true' : 'false');
+				window.kayosToggleAdvTheme = function() {
+					var cur = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+					localStorage.setItem('kayos_theme', cur);
+					root.setAttribute('data-theme', cur);
+					root.setAttribute('data-darkmode', cur === 'dark' ? 'true' : 'false');
+					var btn = document.getElementById('kayos-adv-theme-btn');
+					if (btn) btn.textContent = cur === 'dark' ? '☀ Light' : '☾ Dark';
+				};
+			})();
+		</script>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="darkreader-lock">
+		<link rel="stylesheet" href="/luci-static/bootstrap/cascade.css?v=kayos">
+		<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="/luci-static/bootstrap/mobile.css?v=kayos" />
+		<link rel="stylesheet" href="{{ media }}/kayos-luci.css?v=1.2.2">
+		<link rel="icon" type="image/svg+xml" href="/kayos/favicon.svg">
+		{% if (node?.css): %}
+		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
+		{% endif %}
+		{% if (css): %}
+		<style title="text/css">{{ css }}</style>
+		{% endif %}
+		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
+		<script src="{{ resource }}/cbi.js?v=kayos"></script>
+	</head>
+
+	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}" data-page="{{ entityencode(join('-', ctx.request_path), true) }}">
+		{% if (!blank_page): %}
+		<header class="kayos-adv-header">
+			<a class="brand kayos-brand" href="{{ dispatcher.build_url('admin/status/overview') }}">
+				<img src="/kayos/favicon.svg" alt="KayOS" class="kayos-brand-logo" />
+				<span>Advanced KayOS</span>
+			</a>
+			<ul class="nav" id="topmenu" style="display:none"></ul>
+			<div class="kayos-adv-right">
+				<a class="kayos-pill-link" href="/">← KayOS</a>
+				<button type="button" id="kayos-adv-theme-btn" class="kayos-pill-link" onclick="kayosToggleAdvTheme()">☀ Light</button>
+				<div id="indicators" class="pull-right"></div>
+			</div>
+		</header>
+		<script>
+			(function() {
+				var btn = document.getElementById('kayos-adv-theme-btn');
+				if (btn) btn.textContent = document.documentElement.getAttribute('data-theme') === 'dark' ? '☀ Light' : '☾ Dark';
+			})();
+		</script>
+
+		<div id="maincontent" class="container">
+			{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
+				<div class="alert-message warning">
+					<h4>{{ _('No password set!') }}</h4>
+					<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
+					{% if (dispatcher.lookup("admin/system/admin")): %}
+					  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ _('Go to password configuration...') }}</a></div>
+					{% endif %}
+				</div>
+			{% endif %}
+
+			{% if (boardinfo.rootfs_type == "initramfs"): %}
+				<div class="alert-message warning">
+					<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
+					<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
+					{% if (dispatcher.lookup("admin/system/flash")): %}
+					  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/flash") }}">{{ _('Go to firmware upgrade...') }}</a></div>
+					{% endif %}
+				</div>
+			{% endif %}
+
+			<noscript>
+				<div class="alert-message warning">
+					<h4>{{ _('JavaScript required!') }}</h4>
+					<p>{{ _('You must enable JavaScript in your browser to use Advanced KayOS.') }}</p>
+				</div>
+			</noscript>
+
+			<div id="tabmenu" style="display:none"></div>
+		{% endif %}

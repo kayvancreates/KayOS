@@ -1,0 +1,2217 @@
+'use strict';
+
+import { access, chmod, lsdir, mkdir, popen, readfile, stat, unlink, writefile } from 'fs';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+import { statvfs } from 'luci.core';
+
+const KAYOS_VERSION = '1.2.0';
+const KAYOS_DIR = '/etc/kayos';
+const OVPN_DIR = '/etc/kayos/openvpn';
+const WG_DIR = '/etc/kayos/wireguard';
+const SB_DIR = '/etc/kayos/singbox';
+const BYPASS_DIR = '/etc/kayos/bypass';
+const VPN_CONF = '/etc/kayos/vpn.conf';
+const LAST_VPN_FILE = '/etc/kayos/last-vpn.json';
+const WG_CONF = '/etc/kayos/wg.conf';
+const SB_CONF = '/etc/kayos/singbox.conf';
+const LED_CONF = '/etc/kayos/led.conf';
+const TIMERS_FILE = '/etc/kayos/timers.json';
+const BYPASS_CONF = '/etc/kayos/bypass.conf';
+const BYPASS_GIT = '/etc/kayos/bypass/git-cidrs.txt';
+const BYPASS_CUSTOM = '/etc/kayos/bypass/custom.txt';
+const BYPASS_DEFAULT_URL = 'https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt';
+const DEVICES_FILE = '/etc/kayos/devices.json';
+const UI_LAYOUT_FILE = '/etc/kayos/ui-layout.json';
+const MEMBER_CONF_FILE = '/etc/kayos/member.json';
+const OVPN_CTL = '/usr/libexec/kayos/openvpn-ctl.sh';
+const BYPASS_CTL = '/usr/libexec/kayos/bypass-ctl.sh';
+const LED_CTL = '/usr/libexec/kayos/led-ctl.sh';
+const VPN_ENGINES = '/usr/libexec/kayos/vpn-engines.sh';
+
+function shellquote(s) {
+	return `'${replace(s ?? '', "'", "'\\''")}'`;
+}
+
+function readTrim(path) {
+	const v = readfile(path);
+	return v ? trim(v) : '';
+}
+
+function readInt(path) {
+	const s = readTrim(path);
+	return s ? int(s) : 0;
+}
+
+function runCmd(cmd) {
+	const fd = popen(cmd);
+	if (!fd) return '';
+	const out = fd.read('all') || '';
+	fd.close();
+	return out;
+}
+
+function readJsonFile(path, fallback) {
+	const raw = readfile(path);
+	if (!raw) return fallback;
+	try {
+		return json(raw);
+	} catch (e) {
+		return fallback;
+	}
+}
+
+function writeJsonFile(path, obj, mode) {
+	writefile(path, sprintf('%.J\n', obj));
+	if (mode) chmod(path, mode);
+}
+
+function ensureDirs() {
+	if (!stat(KAYOS_DIR)) mkdir(KAYOS_DIR, 0o700);
+	if (!stat(OVPN_DIR)) mkdir(OVPN_DIR, 0o700);
+	if (!stat(WG_DIR)) mkdir(WG_DIR, 0o700);
+	if (!stat(SB_DIR)) mkdir(SB_DIR, 0o700);
+	if (!stat(BYPASS_DIR)) mkdir(BYPASS_DIR, 0o700);
+}
+
+function saveLastVpn(engine, id, name) {
+	ensureDirs();
+	writeJsonFile(LAST_VPN_FILE, { engine, id, name: name || id }, 0o600);
+}
+
+function getLastVpn() {
+	return readJsonFile(LAST_VPN_FILE, null);
+}
+
+function getLedState() {
+	const leds = lsdir('/sys/class/leds') || [];
+	let hasRgb = false;
+	for (let l in leds) {
+		if (match(lc(l), /(red|green|blue)/)) hasRgb = true;
+	}
+	const res = { mode: 'auto', color: '#007aff', brightness: 80, has_rgb: hasRgb, led_count: length(leds) };
+	const raw = readfile(LED_CONF);
+	if (raw) {
+		for (let line in split(raw, '\n')) {
+			const m1 = match(line, /^LED_MODE='?([a-z]+)'?/);
+			if (m1) res.mode = m1[1];
+			const m2 = match(line, /^LED_COLOR='?(#[0-9a-fA-F]{6})'?/);
+			if (m2) res.color = lc(m2[1]);
+			const m3 = match(line, /^LED_BRIGHTNESS=([0-9]+)/);
+			if (m3) res.brightness = int(m3[1]);
+		}
+	}
+	return res;
+}
+
+function getWgState() {
+	ensureDirs();
+	const installed = !!access('/usr/bin/wg');
+	let activeId = '';
+	const rawConf = readfile(WG_CONF) || '';
+	const am = match(rawConf, /WG_ACTIVE_ID='?([a-z0-9_-]*)'?/);
+	if (am) activeId = am[1];
+
+	const uci = cursor();
+	const enabled = (uci.get('network', 'kayos_wg') == 'interface' && uci.get('network', 'kayos_wg', 'disabled') != '1');
+	let connected = false, rxBytes = 0, txBytes = 0, latestHandshake = 0;
+
+	if (installed && enabled && stat('/sys/class/net/kayos_wg')) {
+		const dump = runCmd('wg show kayos_wg dump 2>/dev/null');
+		const lines = split(trim(dump), '\n');
+		if (length(lines) >= 2) {
+			const cols = split(lines[1], '\t');
+			if (length(cols) >= 7) {
+				latestHandshake = int(cols[4]);
+				rxBytes = int(cols[5]);
+				txBytes = int(cols[6]);
+				connected = (latestHandshake > 0 && (time() - latestHandshake) < 240) || (rxBytes > 0);
+			}
+		}
+		if (!connected) {
+			const ipOut = runCmd('ip -4 addr show dev kayos_wg 2>/dev/null');
+			if (match(ipOut, /inet[ \t]+[0-9.]+/)) connected = true;
+		}
+	}
+
+	const profiles = [];
+	for (let f in (lsdir(WG_DIR) || [])) {
+		if (!match(f, /\.json$/)) continue;
+		const p = readJsonFile(`${WG_DIR}/${f}`, null);
+		if (p && p.id) {
+			push(profiles, {
+				id: p.id,
+				name: p.name || p.id,
+				endpoint: `${p.endpoint_host || ''}:${p.endpoint_port || 51820}`,
+				address: (p.addresses && p.addresses[0]) || '',
+				created_at: p.created_at || 0
+			});
+		}
+	}
+
+	return {
+		installed,
+		enabled,
+		connected,
+		active_id: activeId,
+		rx_bytes: rxBytes,
+		tx_bytes: txBytes,
+		latest_handshake: latestHandshake,
+		profiles
+	};
+}
+
+function getSbState() {
+	ensureDirs();
+	const installed = !!access('/usr/bin/sing-box');
+	let version = '';
+	if (installed) {
+		const v = runCmd('/usr/bin/sing-box version 2>/dev/null');
+		const vm = match(v, /version[ \t]+([0-9.]+)/);
+		if (vm) version = vm[1];
+	}
+	let enabled = false, activeId = '';
+	const rawConf = readfile(SB_CONF) || '';
+	const em = match(rawConf, /SB_ENABLED=([01])/);
+	if (em) enabled = (em[1] == '1');
+	const am = match(rawConf, /SB_ACTIVE_ID='?([a-z0-9_-]*)'?/);
+	if (am) activeId = am[1];
+
+	const running = length(trim(runCmd('pidof sing-box 2>/dev/null'))) > 0;
+	let tunIp = '', connected = false;
+	if (running && stat('/sys/class/net/tun0')) {
+		const ipOut = runCmd('ip -4 addr show dev tun0 2>/dev/null');
+		const ipm = match(ipOut, /inet[ \t]+([0-9.]+)/);
+		if (ipm) {
+			tunIp = ipm[1];
+			connected = true;
+		}
+	}
+	const rxBytes = running ? readInt('/sys/class/net/tun0/statistics/rx_bytes') : 0;
+	const txBytes = running ? readInt('/sys/class/net/tun0/statistics/tx_bytes') : 0;
+
+	let logs = [];
+	const logRaw = readfile('/tmp/kayos-sb.log');
+	if (logRaw) {
+		const all = filter(split(logRaw, '\n'), l => length(trim(l)) > 0);
+		const start = length(all) > 35 ? length(all) - 35 : 0;
+		logs = slice(all, start);
+	}
+
+	const profiles = [];
+	for (let f in (lsdir(SB_DIR) || [])) {
+		if (!match(f, /\.meta\.json$/)) continue;
+		const m = readJsonFile(`${SB_DIR}/${f}`, null);
+		if (m && m.id) {
+			push(profiles, {
+				id: m.id,
+				name: m.name || m.id,
+				protocol: m.protocol || '',
+				server: m.server || '',
+				port: m.port || 0,
+				created_at: m.created_at || 0
+			});
+		}
+	}
+
+	return {
+		installed,
+		version,
+		enabled,
+		running,
+		connected,
+		active_id: activeId,
+		tun_ip: tunIp,
+		rx_bytes: rxBytes,
+		tx_bytes: txBytes,
+		logs,
+		profiles
+	};
+}
+
+function urlDecode(s) {
+	return replace(s || '', /%([0-9A-Fa-f]{2})/g, (m, hex) => chr(int('0x' + hex)));
+}
+
+function parseQuery(qs) {
+	const out = {};
+	for (let part in split(qs || '', '&')) {
+		const idx = index(part, '=');
+		if (idx > 0) {
+			out[urlDecode(substr(part, 0, idx))] = urlDecode(substr(part, idx + 1));
+		}
+	}
+	return out;
+}
+
+function safeB64Dec(s) {
+	let c = replace(s || '', /[\r\n \t]/g, '');
+	c = replace(c, /-/g, '+');
+	c = replace(c, /_/g, '/');
+	const rem = length(c) % 4;
+	if (rem == 2) c += '==';
+	else if (rem == 3) c += '=';
+	return b64dec(c) || '';
+}
+
+function buildSingboxFromUri(uri, customName) {
+	const u = trim(uri || '');
+
+	// Classic V2Ray vmess://base64(json)
+	if (substr(u, 0, 8) == 'vmess://') {
+		const decoded = safeB64Dec(substr(u, 8));
+		if (!length(decoded)) return null;
+		let v = null;
+		try { v = json(decoded); } catch (e) { return null; }
+		if (!v || !v.add || !v.id) return null;
+		const server = trim('' + v.add);
+		const port = int(v.port || 443);
+		if (!length(server) || port <= 0) return null;
+
+		const outbound = {
+			type: 'vmess',
+			tag: 'proxy',
+			server,
+			server_port: port,
+			uuid: trim('' + v.id),
+			security: (v.scy && length(trim('' + v.scy)) > 0) ? trim('' + v.scy) : 'auto',
+			alter_id: int(v.aid || 0)
+		};
+		if (lc('' + (v.tls || '')) == 'tls') {
+			outbound.tls = {
+				enabled: true,
+				server_name: trim('' + (v.sni || v.host || server))
+			};
+		}
+		const net = lc('' + (v.net || 'tcp'));
+		if (net == 'ws') {
+			outbound.transport = { type: 'ws', path: (v.path && length('' + v.path) > 0) ? ('' + v.path) : '/' };
+			if (v.host && length(trim('' + v.host)) > 0) {
+				outbound.transport.headers = { Host: trim('' + v.host) };
+			}
+		} else if (net == 'grpc') {
+			outbound.transport = { type: 'grpc', service_name: '' + (v.path || '') };
+		} else if (net == 'httpupgrade') {
+			outbound.transport = { type: 'httpupgrade', path: (v.path && length('' + v.path) > 0) ? ('' + v.path) : '/' };
+			if (v.host && length(trim('' + v.host)) > 0) outbound.transport.host = trim('' + v.host);
+		}
+
+		const config = {
+			log: { level: 'info', output: '/tmp/kayos-sb.log', timestamp: true },
+			dns: {
+				servers: [{ tag: 'cf', type: 'udp', server: '1.1.1.1' }],
+				final: 'cf'
+			},
+			inbounds: [
+				{
+					type: 'tun',
+					tag: 'tun-in',
+					interface_name: 'tun0',
+					address: ['172.19.0.1/30'],
+					auto_route: true,
+					strict_route: true
+				}
+			],
+			outbounds: [
+				outbound,
+				{ type: 'direct', tag: 'direct' }
+			],
+			route: {
+				auto_detect_interface: true,
+				default_domain_resolver: 'cf',
+				final: 'proxy'
+			}
+		};
+		return {
+			name: customName || (v.ps && trim('' + v.ps)) || `vmess-${server}`,
+			protocol: 'vmess',
+			server,
+			port,
+			config
+		};
+	}
+
+	let proto = '', rest = '';
+	if (substr(u, 0, 8) == 'vless://') { proto = 'vless'; rest = substr(u, 8); }
+	else if (substr(u, 0, 9) == 'trojan://') { proto = 'trojan'; rest = substr(u, 9); }
+	else if (substr(u, 0, 6) == 'hy2://') { proto = 'hysteria2'; rest = substr(u, 6); }
+	else if (substr(u, 0, 12) == 'hysteria2://') { proto = 'hysteria2'; rest = substr(u, 12); }
+	else if (substr(u, 0, 5) == 'ss://') { proto = 'shadowsocks'; rest = substr(u, 5); }
+	else return null;
+
+	let tagName = customName || '';
+	const hashIdx = index(rest, '#');
+	if (hashIdx >= 0) {
+		if (!length(tagName)) tagName = urlDecode(substr(rest, hashIdx + 1));
+		rest = substr(rest, 0, hashIdx);
+	}
+	let query = {};
+	const qIdx = index(rest, '?');
+	if (qIdx >= 0) {
+		query = parseQuery(substr(rest, qIdx + 1));
+		rest = substr(rest, 0, qIdx);
+	}
+
+	const atIdx = index(rest, '@');
+	if (atIdx < 1) return null;
+	const userinfo = urlDecode(substr(rest, 0, atIdx));
+	const hostport = substr(rest, atIdx + 1);
+	const slashIdx = index(hostport, '/');
+	const hp = slashIdx >= 0 ? substr(hostport, 0, slashIdx) : hostport;
+	const colIdx = rindex(hp, ':');
+	if (colIdx < 1) return null;
+	const server = replace(substr(hp, 0, colIdx), /^\[|\]$/g, '');
+	const port = int(substr(hp, colIdx + 1));
+	if (!length(server) || port <= 0) return null;
+
+	let outbound = null;
+	if (proto == 'vless') {
+		outbound = { type: 'vless', tag: 'proxy', server, server_port: port, uuid: userinfo };
+		if (query.flow) outbound.flow = query.flow;
+		const sec = query.security || '';
+		if (sec == 'tls' || sec == 'reality') {
+			outbound.tls = { enabled: true, server_name: query.sni || server };
+			if (query.fp) outbound.tls.utls = { enabled: true, fingerprint: query.fp };
+			if (sec == 'reality') {
+				outbound.tls.reality = { enabled: true, public_key: query.pbk || '', short_id: query.sid || '' };
+			}
+		}
+		if (query.type == 'ws') {
+			outbound.transport = { type: 'ws', path: query.path || '/' };
+			if (query.host) outbound.transport.headers = { Host: query.host };
+		} else if (query.type == 'grpc') {
+			outbound.transport = { type: 'grpc', service_name: query.serviceName || '' };
+		}
+	} else if (proto == 'trojan') {
+		outbound = { type: 'trojan', tag: 'proxy', server, server_port: port, password: userinfo, tls: { enabled: true, server_name: query.sni || server } };
+		if (query.type == 'ws') {
+			outbound.transport = { type: 'ws', path: query.path || '/' };
+			if (query.host) outbound.transport.headers = { Host: query.host };
+		}
+	} else if (proto == 'hysteria2') {
+		outbound = { type: 'hysteria2', tag: 'proxy', server, server_port: port, password: userinfo, tls: { enabled: true, server_name: query.sni || server, insecure: (query.insecure == '1') } };
+	} else if (proto == 'shadowsocks') {
+		let dec = userinfo;
+		if (index(dec, ':') < 0) dec = b64dec(dec) || dec;
+		const sc = index(dec, ':');
+		if (sc < 1) return null;
+		outbound = { type: 'shadowsocks', tag: 'proxy', server, server_port: port, method: substr(dec, 0, sc), password: substr(dec, sc + 1) };
+	}
+
+	if (!outbound) return null;
+	const config = {
+		log: { level: 'info', output: '/tmp/kayos-sb.log', timestamp: true },
+		dns: {
+			servers: [{ tag: 'cf', type: 'udp', server: '1.1.1.1' }],
+			final: 'cf'
+		},
+		inbounds: [
+			{
+				type: 'tun',
+				tag: 'tun-in',
+				interface_name: 'tun0',
+				address: ['172.19.0.1/30'],
+				auto_route: true,
+				strict_route: true
+			}
+		],
+		outbounds: [
+			outbound,
+			{ type: 'direct', tag: 'direct' }
+		],
+		route: {
+			auto_detect_interface: true,
+			default_domain_resolver: 'cf',
+			final: 'proxy'
+		}
+	};
+
+	return {
+		name: tagName || `${proto}-${server}`,
+		protocol: proto,
+		server,
+		port,
+		config
+	};
+}
+
+function parseBypassConf() {
+	const res = { enabled: false, url: BYPASS_DEFAULT_URL, updated_at: 0 };
+	const raw = readfile(BYPASS_CONF);
+	if (!raw) return res;
+	for (let line in split(raw, '\n')) {
+		const m1 = match(line, /^BYPASS_ENABLED=([01])/);
+		if (m1) res.enabled = (m1[1] == '1');
+		const m2 = match(line, /^BYPASS_URL='?([^'\n]+)'?/);
+		if (m2) res.url = m2[1];
+		const m3 = match(line, /^UPDATED_AT=([0-9]+)/);
+		if (m3) res.updated_at = int(m3[1]);
+	}
+	return res;
+}
+
+function getBypassState() {
+	const conf = parseBypassConf();
+	const gitRaw = readfile(BYPASS_GIT) || '';
+	let gitCount = 0;
+	for (let line in split(gitRaw, '\n')) {
+		if (match(trim(line), /^([0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/)) gitCount++;
+	}
+	const customText = readfile(BYPASS_CUSTOM) || '';
+	const nftCheck = trim(runCmd('nft list table inet kayos_bypass >/dev/null 2>&1 && echo 1 || echo 0'));
+	return {
+		enabled: conf.enabled,
+		url: conf.url || BYPASS_DEFAULT_URL,
+		updated_at: conf.updated_at,
+		git_count: gitCount,
+		custom_text: customText,
+		active_in_nft: (nftCheck == '1')
+	};
+}
+
+function getUplinkState(ubusOpt) {
+	const ubus = ubusOpt || connect();
+	const uci = cursor();
+	const ifaces = ubus ? ((ubus.call('network.interface', 'dump') || {}).interface || []) : [];
+
+	let wanUp = false, wanIp = '', wanGw = '', wanDev = 'wan', wanRx = 0, wanTx = 0, wanDns = [];
+	let wwanUp = false, wwanIp = '', wwanGw = '', wwanDev = '', wwanRx = 0, wwanTx = 0;
+
+	for (let iface in ifaces) {
+		if (iface.interface == 'wan') {
+			wanUp = !!iface.up;
+			wanDev = iface.l3_device || iface.device || 'wan';
+			if (iface['ipv4-address'] && iface['ipv4-address'][0]) wanIp = iface['ipv4-address'][0].address || '';
+			for (let rt in (iface.route || [])) {
+				if (rt.target == '0.0.0.0' && rt.mask == 0) wanGw = rt.nexthop || '';
+			}
+			wanDns = iface['dns-server'] || [];
+			wanRx = readInt(`/sys/class/net/${wanDev}/statistics/rx_bytes`);
+			wanTx = readInt(`/sys/class/net/${wanDev}/statistics/tx_bytes`);
+		} else if (iface.interface == 'wwan') {
+			wwanUp = !!iface.up;
+			wwanDev = iface.l3_device || iface.device || '';
+			if (iface['ipv4-address'] && iface['ipv4-address'][0]) wwanIp = iface['ipv4-address'][0].address || '';
+			for (let rt in (iface.route || [])) {
+				if (rt.target == '0.0.0.0' && rt.mask == 0) wwanGw = rt.nexthop || '';
+			}
+			if (wwanDev) {
+				wwanRx = readInt(`/sys/class/net/${wwanDev}/statistics/rx_bytes`);
+				wwanTx = readInt(`/sys/class/net/${wwanDev}/statistics/tx_bytes`);
+			}
+		}
+	}
+
+	const wwanEnabled = (uci.get('wireless', 'kayos_wwan') == 'wifi-iface' && uci.get('wireless', 'kayos_wwan', 'disabled') != '1');
+	const wwanSsid = uci.get('wireless', 'kayos_wwan', 'ssid') || '';
+	const wwanRadio = uci.get('wireless', 'kayos_wwan', 'device') || 'radio0';
+	const wwanBand = uci.get('wireless', wwanRadio, 'band') || '2g';
+	const wwanEnc = uci.get('wireless', 'kayos_wwan', 'encryption') || 'psk2';
+
+	return {
+		mode: wwanEnabled ? 'wifi' : 'wired',
+		wan: {
+			up: wanUp,
+			proto: uci.get('network', 'wan', 'proto') || 'dhcp',
+			device: wanDev,
+			ip: wanIp,
+			gateway: wanGw,
+			dns: wanDns,
+			rx_bytes: wanRx,
+			tx_bytes: wanTx
+		},
+		wwan: {
+			enabled: wwanEnabled,
+			up: wwanUp,
+			ip: wwanIp,
+			gateway: wwanGw,
+			device: wwanDev,
+			ssid: wwanSsid,
+			radio: wwanRadio,
+			band: wwanBand,
+			encryption: wwanEnc,
+			rx_bytes: wwanRx,
+			tx_bytes: wwanTx
+		}
+	};
+}
+
+function scanNearbyWifi() {
+	const phys = lsdir('/sys/class/ieee80211') || [];
+	const devOut = runCmd('iw dev 2>/dev/null');
+	const existingByPhy = {};
+	let curPhy = '';
+	for (let line in split(devOut, '\n')) {
+		const pm = match(line, /^phy#([0-9]+)/);
+		if (pm) {
+			curPhy = `phy${pm[1]}`;
+			continue;
+		}
+		const im = match(line, /^[ \t]+Interface[ \t]+([^ \t]+)/);
+		if (im && curPhy && !existingByPhy[curPhy]) {
+			const ifname = im[1];
+			const st = readTrim(`/sys/class/net/${ifname}/operstate`);
+			if (st == 'up') existingByPhy[curPhy] = ifname;
+		}
+	}
+
+	const found = {};
+	for (let phy in phys) {
+		if (!match(phy, /^phy[0-9]+$/)) continue;
+		let scanDev = existingByPhy[phy] || '';
+		let created = false;
+		if (!scanDev) {
+			scanDev = 'kayos_scan';
+			runCmd(`iw dev ${scanDev} del >/dev/null 2>&1 || true`);
+			runCmd(`iw phy ${shellquote(phy)} interface add ${scanDev} type managed >/dev/null 2>&1 || true`);
+			runCmd(`ip link set ${scanDev} up >/dev/null 2>&1 || true`);
+			created = true;
+		}
+		const raw = runCmd(`iw dev ${shellquote(scanDev)} scan 2>/dev/null`);
+		if (created) {
+			runCmd(`ip link set ${scanDev} down >/dev/null 2>&1 || true`);
+			runCmd(`iw dev ${scanDev} del >/dev/null 2>&1 || true`);
+		}
+
+		let cur = null;
+		const flushCur = () => {
+			if (!cur || !cur.ssid) return;
+			const key = `${cur.ssid}||${cur.band}`;
+			if (!found[key] || cur.signal > found[key].signal) {
+				found[key] = cur;
+			}
+		};
+
+		for (let line in split(raw, '\n')) {
+			const bm = match(line, /^BSS[ \t]+([0-9a-fA-F:]{17})/);
+			if (bm) {
+				flushCur();
+				cur = { bssid: lc(bm[1]), ssid: '', band: '2g', freq: 2412, signal: -90, encryption: 'none' };
+				continue;
+			}
+			if (!cur) continue;
+			const fm = match(line, /^[ \t]+freq:[ \t]+([0-9]+)/);
+			if (fm) {
+				cur.freq = int(fm[1]);
+				cur.band = cur.freq >= 5000 ? '5g' : '2g';
+			}
+			const sm = match(line, /^[ \t]+signal:[ \t]+(-?[0-9]+)/);
+			if (sm) cur.signal = int(sm[1]);
+			const nm = match(line, /^[ \t]+SSID:[ \t]+(.+)$/);
+			if (nm) cur.ssid = trim(nm[1]);
+			if (match(line, /^[ \t]+(RSN|WPA):/)) {
+				if (cur.encryption == 'none') cur.encryption = 'psk2';
+			}
+			if (match(line, /SAE/)) {
+				cur.encryption = 'sae-mixed';
+			}
+		}
+		flushCur();
+	}
+
+	const list = [];
+	for (let k, v in found) {
+		if (length(v.ssid) > 0 && substr(v.ssid, 0, 4) != '\\x00') {
+			push(list, v);
+		}
+	}
+	sort(list, (a, b) => b.signal - a.signal);
+	return list;
+}
+
+function parseVpnConf() {
+	const res = { enabled: false, active_id: '', kill_switch: false };
+	const raw = readfile(VPN_CONF);
+	if (!raw) return res;
+	for (let line in split(raw, '\n')) {
+		const m1 = match(line, /^ENABLED=([01])/);
+		if (m1) res.enabled = (m1[1] == '1');
+		const m2 = match(line, /^ACTIVE_ID='?([a-z0-9_-]*)'?/);
+		if (m2) res.active_id = m2[1];
+		const m3 = match(line, /^KILL_SWITCH=([01])/);
+		if (m3) res.kill_switch = (m3[1] == '1');
+	}
+	return res;
+}
+
+function getVpnStatus() {
+	const conf = parseVpnConf();
+	const installed = !!access('/usr/sbin/openvpn');
+	let version = '';
+	if (installed) {
+		const vout = runCmd('/usr/sbin/openvpn --version 2>/dev/null');
+		const vm = match(vout, /OpenVPN[ \t]+([0-9.]+)/);
+		if (vm) version = vm[1];
+	}
+
+	let pid = readInt('/tmp/kayos-ovpn.pid');
+	let running = (pid > 0 && !!stat(`/proc/${pid}`));
+	if (!running) {
+		const pg = trim(runCmd('pidof openvpn 2>/dev/null'));
+		if (pg) {
+			pid = int(split(pg, ' ')[0]);
+			running = (pid > 0);
+		}
+	}
+
+	let tun_ip = '';
+	let connected = false;
+	if (stat('/sys/class/net/tun0')) {
+		const ipOut = runCmd('ip -4 addr show dev tun0 2>/dev/null');
+		const ipm = match(ipOut, /inet[ \t]+([0-9.]+)/);
+		if (ipm) {
+			tun_ip = ipm[1];
+			connected = running;
+		}
+	}
+
+	const rx_bytes = readInt('/sys/class/net/tun0/statistics/rx_bytes');
+	const tx_bytes = readInt('/sys/class/net/tun0/statistics/tx_bytes');
+
+	let logs = [];
+	const logRaw = readfile('/tmp/kayos-ovpn.log');
+	if (logRaw) {
+		const all = filter(split(logRaw, '\n'), l => length(trim(l)) > 0);
+		const start = length(all) > 35 ? length(all) - 35 : 0;
+		logs = slice(all, start);
+	}
+
+	return {
+		installed,
+		version,
+		enabled: conf.enabled,
+		running,
+		connected,
+		active_id: conf.active_id,
+		kill_switch: conf.kill_switch,
+		tun_ip,
+		rx_bytes,
+		tx_bytes,
+		logs
+	};
+}
+
+function listVpnProfiles() {
+	ensureDirs();
+	const entries = lsdir(OVPN_DIR) || [];
+	const profiles = [];
+	for (let f in entries) {
+		if (!match(f, /\.meta\.json$/)) continue;
+		const meta = readJsonFile(`${OVPN_DIR}/${f}`, null);
+		if (meta && meta.id) {
+			push(profiles, {
+				id: meta.id,
+				name: meta.name || meta.id,
+				remote: meta.remote || '',
+				proto: meta.proto || 'udp',
+				port: meta.port || '',
+				has_auth: !!meta.has_auth,
+				username: meta.username || '',
+				created_at: meta.created_at || 0
+			});
+		}
+	}
+	return profiles;
+}
+
+function slugify(name) {
+	let s = lc(replace(name || 'profile', /\.ovpn$/i, ''));
+	s = replace(s, /[^a-z0-9_-]+/g, '-');
+	s = replace(s, /^-+|-+$/g, '');
+	if (!length(s)) s = 'vpn';
+	if (length(s) > 32) s = substr(s, 0, 32);
+	return s;
+}
+
+function sanitizeOvpn(raw, authPath) {
+	const blocked = /^(script-security|up|down|route-up|route-pre-down|ipchange|client-connect|client-disconnect|learn-address|auth-user-pass-verify|daemon|log|log-append|status|writepid|dev|dev-type|auth-user-pass)([ \t]|$)/i;
+	const lines = split(replace(raw || '', /\r\n/g, '\n'), '\n');
+	const out = [];
+	let remote = '';
+	let port = '';
+	let proto = 'udp';
+	let inBlock = false;
+
+	for (let line in lines) {
+		const t = trim(line);
+		if (match(t, /^<[a-z-]+>$/i)) {
+			inBlock = true;
+			push(out, line);
+			continue;
+		}
+		if (match(t, /^<\/[a-z-]+>$/i)) {
+			inBlock = false;
+			push(out, line);
+			continue;
+		}
+		if (inBlock) {
+			push(out, line);
+			continue;
+		}
+		if (!length(t) || substr(t, 0, 1) == '#' || substr(t, 0, 1) == ';') {
+			continue;
+		}
+		const rm = match(t, /^remote[ \t]+([^ \t]+)([ \t]+([0-9]+))?/i);
+		if (rm && !remote) {
+			remote = rm[1];
+			if (rm[3]) port = rm[3];
+		}
+		const pm = match(t, /^proto[ \t]+([^ \t]+)/i);
+		if (pm) proto = lc(pm[1]);
+
+		if (match(t, blocked)) continue;
+		push(out, t);
+	}
+
+	push(out, 'dev tun0');
+	push(out, 'dev-type tun');
+	push(out, 'persist-key');
+	push(out, 'persist-tun');
+	push(out, 'status /tmp/kayos-ovpn.status 2');
+	push(out, 'writepid /tmp/kayos-ovpn.pid');
+	push(out, 'log /tmp/kayos-ovpn.log');
+	push(out, 'verb 3');
+	if (authPath) {
+		push(out, `auth-user-pass ${authPath}`);
+	}
+
+	return {
+		config: join('\n', out) + '\n',
+		remote,
+		port,
+		proto
+	};
+}
+
+function rootNeedsPassword() {
+	const shadow = readfile('/etc/shadow') || '';
+	for (let line in split(shadow, '\n')) {
+		if (substr(line, 0, 5) == 'root:') {
+			const parts = split(line, ':');
+			const hash = parts[1] || '';
+			return (hash == '' || hash == '!' || hash == '*');
+		}
+	}
+	return false;
+}
+
+function getBoardInfo() {
+	const ubus = connect();
+	const board = ubus ? (ubus.call('system', 'board') || {}) : {};
+	const info = ubus ? (ubus.call('system', 'info') || {}) : {};
+	return { board, info, ubus };
+}
+
+function getWifiSummary() {
+	const uci = cursor();
+	const radios = [];
+	const homeIfaces = [];
+	let guestIface = null;
+
+	uci.foreach('wireless', 'wifi-device', s => {
+		push(radios, {
+			name: s['.name'],
+			band: s.band || '2g',
+			channel: s.channel || 'auto',
+			disabled: s.disabled == '1'
+		});
+	});
+
+	uci.foreach('wireless', 'wifi-iface', s => {
+		if (s['.name'] == 'kayos_guest') {
+			guestIface = s;
+		} else if (s['.name'] == 'kayos_wwan' || s.mode == 'sta') {
+			return;
+		} else if (s.mode == 'ap' || !s.mode) {
+			push(homeIfaces, s);
+		}
+	});
+
+	const first = homeIfaces[0] || {};
+	const anyEnabled = length(filter(homeIfaces, i => i.disabled != '1')) > 0;
+
+	return {
+		radios,
+		home: {
+			enabled: anyEnabled,
+			ssid: first.ssid || 'KayOS-WiFi',
+			password: first.key || '',
+			encryption: first.encryption || 'psk2'
+		},
+		guest: {
+			enabled: !!(guestIface && guestIface.disabled != '1'),
+			ssid: (guestIface && guestIface.ssid) || 'KayOS-Guest',
+			password: (guestIface && guestIface.key) || ''
+		}
+	};
+}
+
+function getDevicesList() {
+	const nicknames = readJsonFile(DEVICES_FILE, {});
+	const timers = readJsonFile(TIMERS_FILE, {});
+	const pausedMacs = {};
+	const uci = cursor();
+	uci.foreach('firewall', 'rule', s => {
+		if (s['.name'] && substr(s['.name'], 0, 12) == 'kayos_pause_' && s.src_mac) {
+			pausedMacs[lc(s.src_mac)] = true;
+		}
+	});
+
+	const byMac = {};
+
+	// 1. DHCP leases
+	const leasesRaw = readfile('/tmp/dhcp.leases') || '';
+	for (let line in split(leasesRaw, '\n')) {
+		const p = split(trim(line), /[ \t]+/);
+		if (length(p) >= 4 && match(p[1], /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/)) {
+			const mac = lc(p[1]);
+			byMac[mac] = {
+				mac,
+				ip: p[2],
+				hostname: (p[3] && p[3] != '*') ? p[3] : '',
+				band: 'LAN',
+				signal: null,
+				online: true
+			};
+		}
+	}
+
+	// 2. ARP table
+	const arpRaw = readfile('/proc/net/arp') || '';
+	let lineIdx = 0;
+	for (let line in split(arpRaw, '\n')) {
+		lineIdx++;
+		if (lineIdx == 1) continue;
+		const p = split(trim(line), /[ \t]+/);
+		if (length(p) >= 6 && p[3] != '00:00:00:00:00:00' && match(p[3], /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/)) {
+			const mac = lc(p[3]);
+			const flags = p[2];
+			if (!byMac[mac]) {
+				byMac[mac] = {
+					mac,
+					ip: p[0],
+					hostname: '',
+					band: 'LAN',
+					signal: null,
+					online: (flags != '0x0')
+				};
+			} else {
+				byMac[mac].ip = byMac[mac].ip || p[0];
+				if (flags != '0x0') byMac[mac].online = true;
+			}
+		}
+	}
+
+	// 3. Wi-Fi stations via iwinfo
+	const netDevs = lsdir('/sys/class/net') || [];
+	for (let dev in netDevs) {
+		if (!match(dev, /^(phy[0-9]+-ap[0-9]+|wlan[0-9]+)/)) continue;
+		const infoOut = runCmd(`iwinfo ${shellquote(dev)} info 2>/dev/null`);
+		const freqM = match(infoOut, /Channel:[ \t]+[0-9]+[ \t]+\(([0-9.]+)[ \t]+GHz/);
+		const band = (freqM && int(freqM[1]) >= 5) ? '5 GHz' : '2.4 GHz';
+		const assoc = runCmd(`iwinfo ${shellquote(dev)} assoclist 2>/dev/null`);
+		for (let line in split(assoc, '\n')) {
+			const m = match(line, /^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})[ \t]+(-?[0-9]+)[ \t]+dBm/);
+			if (m) {
+				const mac = lc(m[1]);
+				if (!byMac[mac]) {
+					byMac[mac] = { mac, ip: '', hostname: '', band, signal: int(m[3]), online: true };
+				} else {
+					byMac[mac].band = band;
+					byMac[mac].signal = int(m[3]);
+					byMac[mac].online = true;
+				}
+			}
+		}
+	}
+
+	const list = [];
+	const nowTs = time();
+	for (let mac, d in byMac) {
+		d.nickname = nicknames[mac] || '';
+		d.display_name = d.nickname || d.hostname || d.ip || mac;
+		d.paused = !!pausedMacs[mac];
+		const tm = timers[mac];
+		d.pause_until = (d.paused && tm && tm.until && int(tm.until) > nowTs) ? int(tm.until) : 0;
+		push(list, d);
+	}
+	return list;
+}
+
+function getMemberConfig() {
+	const raw = readJsonFile(MEMBER_CONF_FILE, {});
+	const uci = cursor();
+	const hasHash = length(uci.get('rpcd', 'kayos_member', 'password') || '') > 0;
+	return {
+		enabled: !!raw.enabled && hasHash,
+		allow_vpn: raw.allow_vpn !== false,
+		allow_wifi_qr: !!raw.allow_wifi_qr,
+		has_password: hasHash
+	};
+}
+
+const methods = {
+	probe: {
+		call: function() {
+			const bi = getBoardInfo();
+			const board = bi.board;
+			return {
+				brand: 'KayOS',
+				version: KAYOS_VERSION,
+				hostname: board.hostname || 'KayOS',
+				model: board.model || 'OpenWrt Router',
+				release: (board.release && board.release.version) || '',
+				needs_password: rootNeedsPassword(),
+				member_enabled: getMemberConfig().enabled
+			};
+		}
+	},
+
+	overview: {
+		call: function() {
+			const bi = getBoardInfo();
+			const board = bi.board;
+			const info = bi.info;
+			const ubus = bi.ubus;
+			let st = null;
+			try { st = statvfs('/overlay') || statvfs('/'); } catch (e) {}
+
+			const uplink = getUplinkState(ubus);
+			const activeUp = (uplink.mode == 'wifi' && uplink.wwan.up) ? uplink.wwan : uplink.wan;
+			const wan = {
+				up: !!activeUp.up,
+				proto: uplink.mode == 'wifi' ? 'wifi' : uplink.wan.proto,
+				device: activeUp.device || 'wan',
+				ip: activeUp.ip || '',
+				gateway: activeUp.gateway || '',
+				dns: uplink.wan.dns || [],
+				rx_bytes: activeUp.rx_bytes || 0,
+				tx_bytes: activeUp.tx_bytes || 0
+			};
+			let lan = { ip: '192.168.1.1', netmask: '255.255.255.0' };
+			const ifaces = ubus ? ((ubus.call('network.interface', 'dump') || {}).interface || []) : [];
+			for (let iface in ifaces) {
+				if (iface.interface == 'lan' && iface['ipv4-address'] && iface['ipv4-address'][0]) {
+					lan.ip = iface['ipv4-address'][0].address || lan.ip;
+				}
+			}
+
+			const mem = info.memory || {};
+			const vpn = getVpnStatus();
+			const ovpnProfiles = listVpnProfiles();
+			const wg = getWgState();
+			const sb = getSbState();
+			const bypass = getBypassState();
+			const led = getLedState();
+			const wifi = getWifiSummary();
+			const devices = getDevicesList();
+
+			const totalProfiles = length(ovpnProfiles) + length(wg.profiles) + length(sb.profiles);
+			let last = getLastVpn();
+			if (!last || !last.id) {
+				if (length(ovpnProfiles) > 0) last = { engine: 'openvpn', id: ovpnProfiles[0].id, name: ovpnProfiles[0].name };
+				else if (length(wg.profiles) > 0) last = { engine: 'wireguard', id: wg.profiles[0].id, name: wg.profiles[0].name };
+				else if (length(sb.profiles) > 0) last = { engine: 'singbox', id: sb.profiles[0].id, name: sb.profiles[0].name };
+			}
+
+			// Unified active VPN summary across OpenVPN / WireGuard / Sing-box
+			let vpnEngine = 'none';
+			if (vpn.enabled || vpn.running) vpnEngine = 'openvpn';
+			else if (wg.enabled) vpnEngine = 'wireguard';
+			else if (sb.enabled || sb.running) vpnEngine = 'singbox';
+
+			const activeId = vpnEngine == 'openvpn' ? vpn.active_id : (vpnEngine == 'wireguard' ? wg.active_id : (vpnEngine == 'singbox' ? sb.active_id : ''));
+			let activeName = '';
+			if (vpnEngine == 'openvpn') {
+				const f = filter(ovpnProfiles, p => p.id == activeId)[0];
+				activeName = f ? f.name : activeId;
+			} else if (vpnEngine == 'wireguard') {
+				const f = filter(wg.profiles, p => p.id == activeId)[0];
+				activeName = f ? f.name : activeId;
+			} else if (vpnEngine == 'singbox') {
+				const f = filter(sb.profiles, p => p.id == activeId)[0];
+				activeName = f ? f.name : activeId;
+			}
+
+			const unifiedVpn = {
+				engine: vpnEngine,
+				installed: vpn.installed || wg.installed || sb.installed,
+				enabled: vpn.enabled || wg.enabled || sb.enabled,
+				running: vpn.running || wg.enabled || sb.running,
+				connected: vpn.connected || wg.connected || sb.connected,
+				active_id: activeId,
+				active_name: activeName,
+				total_profiles: totalProfiles,
+				last_engine: (last && last.engine) || '',
+				last_id: (last && last.id) || '',
+				last_name: (last && last.name) || '',
+				kill_switch: vpn.kill_switch,
+				tun_ip: vpnEngine == 'singbox' ? sb.tun_ip : vpn.tun_ip,
+				rx_bytes: vpnEngine == 'wireguard' ? wg.rx_bytes : (vpnEngine == 'singbox' ? sb.rx_bytes : vpn.rx_bytes),
+				tx_bytes: vpnEngine == 'wireguard' ? wg.tx_bytes : (vpnEngine == 'singbox' ? sb.tx_bytes : vpn.tx_bytes)
+			};
+
+			return {
+				system: {
+					brand: 'KayOS',
+					version: KAYOS_VERSION,
+					hostname: board.hostname || 'KayOS',
+					model: board.model || 'OpenWrt Router',
+					release: (board.release && board.release.version) || '',
+					kernel: board.kernel || '',
+					uptime: info.uptime || 0,
+					load: info.load || [0, 0, 0],
+					mem_total: mem.total || 0,
+					mem_available: mem.available || mem.free || 0,
+					storage_total: st ? (st.blocks * st.frsize) : 0,
+					storage_free: st ? (st.bavail * st.frsize) : 0,
+					needs_password: rootNeedsPassword()
+				},
+				wan,
+				uplink,
+				lan,
+				vpn: unifiedVpn,
+				led,
+				bypass: {
+					enabled: bypass.enabled,
+					git_count: bypass.git_count,
+					active_in_nft: bypass.active_in_nft
+				},
+				wifi: {
+					enabled: wifi.home.enabled,
+					ssid: wifi.home.ssid,
+					guest_enabled: wifi.guest.enabled,
+					guest_ssid: wifi.guest.ssid,
+					radios: length(wifi.radios)
+				},
+				devices_online: length(filter(devices, d => d.online && !d.paused)),
+				devices_total: length(devices)
+			};
+		}
+	},
+
+	vpnList: {
+		call: function() {
+			return {
+				status: getVpnStatus(),
+				profiles: listVpnProfiles()
+			};
+		}
+	},
+
+	vpnUpload: {
+		args: { name: 'string', content: 'string', username: 'string', password: 'string' },
+		call: function(req) {
+			ensureDirs();
+			const rawContent = req.args.content || '';
+			if (length(rawContent) < 20 || length(rawContent) > 200000) {
+				return { ok: false, error: 'Invalid .ovpn file size' };
+			}
+			if (!match(rawContent, /(^|\n)[ \t]*remote[ \t]+[^ \t]+/i)) {
+				return { ok: false, error: 'Missing remote server in .ovpn profile' };
+			}
+
+			const rawName = trim(req.args.name || 'OpenVPN Profile');
+			let id = slugify(rawName);
+			if (stat(`${OVPN_DIR}/${id}.ovpn`)) {
+				id = `${id}-${time() % 10000}`;
+			}
+
+			const username = trim(req.args.username || '');
+			const password = req.args.password || '';
+			const hasAuth = (length(username) > 0 || length(password) > 0);
+			const authPath = hasAuth ? `${OVPN_DIR}/${id}.auth` : null;
+
+			if (hasAuth) {
+				writefile(authPath, `${username}\n${password}\n`);
+				chmod(authPath, 0o600);
+			}
+
+			const parsed = sanitizeOvpn(rawContent, authPath);
+			const ovpnPath = `${OVPN_DIR}/${id}.ovpn`;
+			writefile(ovpnPath, parsed.config);
+			chmod(ovpnPath, 0o600);
+
+			const meta = {
+				id,
+				name: replace(rawName, /\.ovpn$/i, '') || id,
+				remote: parsed.remote,
+				port: parsed.port,
+				proto: parsed.proto,
+				has_auth: hasAuth,
+				username,
+				created_at: time()
+			};
+			writeJsonFile(`${OVPN_DIR}/${id}.meta.json`, meta, 0o600);
+			return { ok: true, profile: meta };
+		}
+	},
+
+	vpnUpdateAuth: {
+		args: { id: 'string', username: 'string', password: 'string' },
+		call: function(req) {
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			const ovpnPath = `${OVPN_DIR}/${id}.ovpn`;
+			const metaPath = `${OVPN_DIR}/${id}.meta.json`;
+			const authPath = `${OVPN_DIR}/${id}.auth`;
+			const raw = readfile(ovpnPath);
+			if (!raw) return { ok: false, error: 'Profile not found' };
+
+			const username = trim(req.args.username || '');
+			const password = req.args.password || '';
+			const hasAuth = (length(username) > 0 || length(password) > 0);
+
+			if (hasAuth) {
+				writefile(authPath, `${username}\n${password}\n`);
+				chmod(authPath, 0o600);
+			} else if (stat(authPath)) {
+				unlink(authPath);
+			}
+
+			const parsed = sanitizeOvpn(raw, hasAuth ? authPath : null);
+			writefile(ovpnPath, parsed.config);
+			chmod(ovpnPath, 0o600);
+
+			const meta = readJsonFile(metaPath, { id, name: id });
+			meta.has_auth = hasAuth;
+			meta.username = username;
+			writeJsonFile(metaPath, meta, 0o600);
+
+			return { ok: true, profile: meta };
+		}
+	},
+
+	vpnConnect: {
+		args: { id: 'string' },
+		call: function(req) {
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			if (!access('/usr/sbin/openvpn')) return { ok: false, error: 'OpenVPN is not installed' };
+			const meta = readJsonFile(`${OVPN_DIR}/${id}.meta.json`, null);
+			saveLastVpn('openvpn', id, (meta && meta.name) || id);
+			runCmd(`${OVPN_CTL} connect ${shellquote(id)} 2>&1`);
+			return { ok: true, status: getVpnStatus() };
+		}
+	},
+
+	vpnQuickToggle: {
+		call: function() {
+			const vpn = getVpnStatus();
+			const wg = getWgState();
+			const sb = getSbState();
+			if (vpn.enabled || vpn.running || wg.enabled || sb.enabled || sb.running) {
+				runCmd(`${VPN_ENGINES} stop-all 2>&1`);
+				return { ok: true, action: 'disconnected' };
+			}
+			let last = getLastVpn();
+			const ovpnProfiles = listVpnProfiles();
+			if (!last || !last.id) {
+				if (length(ovpnProfiles) > 0) last = { engine: 'openvpn', id: ovpnProfiles[0].id, name: ovpnProfiles[0].name };
+				else if (length(wg.profiles) > 0) last = { engine: 'wireguard', id: wg.profiles[0].id, name: wg.profiles[0].name };
+				else if (length(sb.profiles) > 0) last = { engine: 'singbox', id: sb.profiles[0].id, name: sb.profiles[0].name };
+			}
+			if (!last || !last.id) return { ok: false, error: 'no_profiles' };
+			if (last.engine == 'openvpn' && stat(`${OVPN_DIR}/${last.id}.ovpn`)) {
+				runCmd(`${OVPN_CTL} connect ${shellquote(last.id)} 2>&1`);
+				return { ok: true, action: 'connected', engine: 'openvpn', id: last.id };
+			}
+			if (last.engine == 'wireguard' && stat(`${WG_DIR}/${last.id}.json`)) {
+				runCmd(`${VPN_ENGINES} wg-connect ${shellquote(last.id)} 2>&1`);
+				return { ok: true, action: 'connected', engine: 'wireguard', id: last.id };
+			}
+			if (last.engine == 'singbox' && stat(`${SB_DIR}/${last.id}.json`)) {
+				runCmd(`${VPN_ENGINES} sb-connect ${shellquote(last.id)} 2>&1`);
+				return { ok: true, action: 'connected', engine: 'singbox', id: last.id };
+			}
+			return { ok: false, error: 'no_profiles' };
+		}
+	},
+
+	vpnDisconnect: {
+		call: function() {
+			runCmd(`${OVPN_CTL} disconnect 2>&1`);
+			return { ok: true, status: getVpnStatus() };
+		}
+	},
+
+	vpnDelete: {
+		args: { id: 'string' },
+		call: function(req) {
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			const conf = parseVpnConf();
+			if (conf.active_id == id) {
+				runCmd(`${OVPN_CTL} disconnect 2>&1`);
+			}
+			for (let ext in ['.ovpn', '.auth', '.meta.json']) {
+				const p = `${OVPN_DIR}/${id}${ext}`;
+				if (stat(p)) unlink(p);
+			}
+			return { ok: true };
+		}
+	},
+
+	vpnSetKillSwitch: {
+		args: { enabled: true },
+		call: function(req) {
+			const val = req.args.enabled ? '1' : '0';
+			runCmd(`${OVPN_CTL} set-killswitch ${val} 2>&1`);
+			return { ok: true, status: getVpnStatus() };
+		}
+	},
+
+	wifiGet: {
+		call: function() {
+			return getWifiSummary();
+		}
+	},
+
+	wifiSave: {
+		args: {
+			enabled: true,
+			ssid: 'string',
+			password: 'string',
+			encryption: 'string',
+			guest_enabled: false,
+			guest_ssid: 'string',
+			guest_password: 'string'
+		},
+		call: function(req) {
+			const ssid = trim(req.args.ssid || 'KayOS-WiFi');
+			const pass = req.args.password || '';
+			let enc = req.args.encryption || 'psk2';
+			if (enc != 'psk2' && enc != 'sae-mixed' && enc != 'none') enc = 'psk2';
+			if (enc != 'none' && length(pass) < 8) {
+				return { ok: false, error: 'Wi-Fi password must be at least 8 characters' };
+			}
+
+			const uci = cursor();
+			let primaryRadio = 'radio0';
+			uci.foreach('wireless', 'wifi-device', s => {
+				if (s.band == '2g') primaryRadio = s['.name'];
+				uci.set('wireless', s['.name'], 'disabled', req.args.enabled ? '0' : '1');
+			});
+
+			uci.foreach('wireless', 'wifi-iface', s => {
+				if (s['.name'] == 'kayos_guest') return;
+				if (s.mode == 'ap' || !s.mode) {
+					uci.set('wireless', s['.name'], 'disabled', req.args.enabled ? '0' : '1');
+					uci.set('wireless', s['.name'], 'ssid', ssid);
+					uci.set('wireless', s['.name'], 'encryption', enc);
+					if (enc == 'none') uci.delete('wireless', s['.name'], 'key');
+					else uci.set('wireless', s['.name'], 'key', pass);
+				}
+			});
+
+			if (req.args.guest_enabled) {
+				const gssid = trim(req.args.guest_ssid || 'KayOS-Guest');
+				const gpass = req.args.guest_password || '';
+				const genc = length(gpass) >= 8 ? 'psk2' : 'none';
+				uci.set('wireless', 'kayos_guest', 'wifi-iface');
+				uci.set('wireless', 'kayos_guest', 'device', primaryRadio);
+				uci.set('wireless', 'kayos_guest', 'network', 'lan');
+				uci.set('wireless', 'kayos_guest', 'mode', 'ap');
+				uci.set('wireless', 'kayos_guest', 'isolate', '1');
+				uci.set('wireless', 'kayos_guest', 'disabled', '0');
+				uci.set('wireless', 'kayos_guest', 'ssid', gssid);
+				uci.set('wireless', 'kayos_guest', 'encryption', genc);
+				if (genc == 'none') uci.delete('wireless', 'kayos_guest', 'key');
+				else uci.set('wireless', 'kayos_guest', 'key', gpass);
+			} else if (uci.get('wireless', 'kayos_guest')) {
+				uci.set('wireless', 'kayos_guest', 'disabled', '1');
+			}
+
+			uci.commit('wireless');
+			runCmd('(sleep 1; wifi reload) >/dev/null 2>&1 &');
+			return { ok: true, wifi: getWifiSummary() };
+		}
+	},
+
+	devicesList: {
+		call: function() {
+			return { devices: getDevicesList() };
+		}
+	},
+
+	deviceUpdate: {
+		args: { mac: 'string', paused: false, nickname: 'string' },
+		call: function(req) {
+			const mac = lc(trim(req.args.mac || ''));
+			if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) {
+				return { ok: false, error: 'Invalid MAC address' };
+			}
+			ensureDirs();
+			const nicknames = readJsonFile(DEVICES_FILE, {});
+			const nick = trim(req.args.nickname || '');
+			if (length(nick) > 0) nicknames[mac] = nick;
+			else delete nicknames[mac];
+			writeJsonFile(DEVICES_FILE, nicknames, 0o600);
+
+			const ruleName = 'kayos_pause_' + replace(mac, /:/g, '');
+			const uci = cursor();
+			if (req.args.paused) {
+				uci.set('firewall', ruleName, 'rule');
+				uci.set('firewall', ruleName, 'name', `KayOS-Pause-${mac}`);
+				uci.set('firewall', ruleName, 'src', 'lan');
+				uci.set('firewall', ruleName, 'dest', '*');
+				uci.set('firewall', ruleName, 'src_mac', mac);
+				uci.set('firewall', ruleName, 'target', 'DROP');
+			} else if (uci.get('firewall', ruleName)) {
+				uci.delete('firewall', ruleName);
+			}
+			uci.commit('firewall');
+			if (!req.args.paused) {
+				const timers = readJsonFile(TIMERS_FILE, {});
+				if (timers[mac]) {
+					delete timers[mac];
+					writeJsonFile(TIMERS_FILE, timers, 0o600);
+				}
+			}
+			runCmd('/etc/init.d/firewall reload >/dev/null 2>&1 &');
+			return { ok: true };
+		}
+	},
+
+	deviceSetTimer: {
+		args: { mac: 'string', minutes: 0, until_morning: false, nickname: 'string' },
+		call: function(req) {
+			const mac = lc(trim(req.args.mac || ''));
+			if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) {
+				return { ok: false, error: 'Invalid MAC address' };
+			}
+			ensureDirs();
+			const timers = readJsonFile(TIMERS_FILE, {});
+			const ruleName = 'kayos_pause_' + replace(mac, /:/g, '');
+			const uci = cursor();
+			const mins = int(req.args.minutes || 0);
+			let untilTs = 0;
+
+			if (req.args.until_morning) {
+				const now = time();
+				const lt = localtime(now);
+				let deltaH = (8 - lt.hour);
+				if (deltaH <= 0) deltaH += 24;
+				untilTs = now + (deltaH * 3600) - (lt.min * 60);
+			} else if (mins > 0) {
+				untilTs = time() + (mins * 60);
+			}
+
+			if (untilTs > 0) {
+				timers[mac] = { until: untilTs };
+				uci.set('firewall', ruleName, 'rule');
+				uci.set('firewall', ruleName, 'name', `KayOS-Pause-${mac}`);
+				uci.set('firewall', ruleName, 'src', 'lan');
+				uci.set('firewall', ruleName, 'dest', '*');
+				uci.set('firewall', ruleName, 'src_mac', mac);
+				uci.set('firewall', ruleName, 'target', 'DROP');
+			} else {
+				delete timers[mac];
+				if (uci.get('firewall', ruleName)) uci.delete('firewall', ruleName);
+			}
+
+			writeJsonFile(TIMERS_FILE, timers, 0o600);
+			uci.commit('firewall');
+			runCmd('/etc/init.d/firewall reload >/dev/null 2>&1 &');
+			return { ok: true, pause_until: untilTs };
+		}
+	},
+
+	netCheck: {
+		call: function() {
+			let pingMs = null;
+			const pOut = runCmd('ping -c 2 -W 2 1.1.1.1 2>/dev/null');
+			const pm = match(pOut, /time=([0-9.]+)[ \t]*ms/);
+			if (pm) pingMs = int(pm[1]);
+
+			let info = null;
+			const raw = trim(runCmd('uclient-fetch -q -T 5 -O - https://ipwho.is/ 2>/dev/null'));
+			if (length(raw) > 10) {
+				try { info = json(raw); } catch (e) {}
+			}
+			if (info && info.ip) {
+				return {
+					reachable: true,
+					ping_ms: pingMs,
+					ip: info.ip || '',
+					country: info.country || '',
+					country_code: info.country_code || '',
+					city: info.city || '',
+					isp: (info.connection && info.connection.isp) || ''
+				};
+			}
+			return {
+				reachable: (pingMs !== null),
+				ping_ms: pingMs,
+				ip: '',
+				country: '',
+				country_code: '',
+				city: '',
+				isp: ''
+			};
+		}
+	},
+
+	ledGet: {
+		call: function() {
+			return getLedState();
+		}
+	},
+
+	ledSet: {
+		args: { mode: 'string', color: 'string', brightness: 80 },
+		call: function(req) {
+			ensureDirs();
+			let mode = req.args.mode || 'auto';
+			if (mode != 'auto' && mode != 'night' && mode != 'custom') mode = 'auto';
+			let color = lc(trim(req.args.color || '#007aff'));
+			if (!match(color, /^#[0-9a-f]{6}$/)) color = '#007aff';
+			let br = int(req.args.brightness);
+			if (br < 0) br = 0;
+			if (br > 100) br = 100;
+
+			writefile(LED_CONF, `LED_MODE='${mode}'\nLED_COLOR='${color}'\nLED_BRIGHTNESS=${br}\n`);
+			chmod(LED_CONF, 0o600);
+			runCmd(`${LED_CTL} apply >/dev/null 2>&1 || true`);
+			return { ok: true, led: getLedState() };
+		}
+	},
+
+	wgList: {
+		call: function() {
+			return getWgState();
+		}
+	},
+
+	wgUpload: {
+		args: { name: 'string', content: 'string' },
+		call: function(req) {
+			ensureDirs();
+			const raw = replace(req.args.content || '', /\r\n/g, '\n');
+			let privKey = '', pubKey = '', psk = '', epHost = '', epPort = 51820, mtu = 0, keepalive = 25;
+			let addresses = [];
+
+			for (let line in split(raw, '\n')) {
+				const t = trim(line);
+				if (!length(t) || substr(t, 0, 1) == '#') continue;
+				const m = match(t, /^([A-Za-z0-9_]+)[ \t]*=[ \t]*(.+)$/);
+				if (!m) continue;
+				const k = lc(m[1]);
+				const v = trim(m[2]);
+				if (k == 'privatekey') privKey = v;
+				else if (k == 'publickey') pubKey = v;
+				else if (k == 'presharedkey') psk = v;
+				else if (k == 'address') {
+					for (let a in split(v, /[ \t,]+/)) {
+						if (match(a, /^[0-9.]+(\/[0-9]+)?$/)) push(addresses, a);
+					}
+				} else if (k == 'endpoint') {
+					const ci = rindex(v, ':');
+					if (ci > 0) {
+						epHost = replace(substr(v, 0, ci), /^\[|\]$/g, '');
+						epPort = int(substr(v, ci + 1)) || 51820;
+					}
+				} else if (k == 'mtu') mtu = int(v);
+				else if (k == 'persistentkeepalive') keepalive = int(v) || 25;
+			}
+
+			if (!length(privKey) || !length(pubKey) || !length(epHost) || length(addresses) == 0) {
+				return { ok: false, error: 'Invalid WireGuard .conf (need PrivateKey, Address, PublicKey, Endpoint)' };
+			}
+
+			const rawName = trim(req.args.name || 'WireGuard');
+			let id = slugify(replace(rawName, /\.conf$/i, ''));
+			if (stat(`${WG_DIR}/${id}.json`)) id = `${id}-${time() % 10000}`;
+
+			const cfg = {
+				id,
+				name: replace(rawName, /\.conf$/i, '') || id,
+				private_key: privKey,
+				public_key: pubKey,
+				preshared_key: psk,
+				addresses,
+				endpoint_host: epHost,
+				endpoint_port: epPort,
+				mtu,
+				keepalive,
+				created_at: time()
+			};
+			writeJsonFile(`${WG_DIR}/${id}.json`, cfg, 0o600);
+			return { ok: true, profile: { id: cfg.id, name: cfg.name, endpoint: `${epHost}:${epPort}`, address: addresses[0] } };
+		}
+	},
+
+	wgConnect: {
+		args: { id: 'string' },
+		call: function(req) {
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			const p = readJsonFile(`${WG_DIR}/${id}.json`, null);
+			saveLastVpn('wireguard', id, (p && p.name) || id);
+			runCmd(`${VPN_ENGINES} wg-connect ${shellquote(id)} 2>&1`);
+			return { ok: true, wg: getWgState() };
+		}
+	},
+
+	wgDisconnect: {
+		call: function() {
+			runCmd(`${VPN_ENGINES} wg-disconnect 2>&1`);
+			return { ok: true, wg: getWgState() };
+		}
+	},
+
+	wgDelete: {
+		args: { id: 'string' },
+		call: function(req) {
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			const cur = getWgState();
+			if (cur.active_id == id && cur.enabled) runCmd(`${VPN_ENGINES} wg-disconnect 2>&1`);
+			const p = `${WG_DIR}/${id}.json`;
+			if (stat(p)) unlink(p);
+			return { ok: true };
+		}
+	},
+
+	sbList: {
+		call: function() {
+			return getSbState();
+		}
+	},
+
+	sbImport: {
+		args: { name: 'string', uri: 'string' },
+		call: function(req) {
+			ensureDirs();
+			let input = trim(req.args.uri || '');
+			if (!length(input)) return { ok: false, error: 'Empty link' };
+
+			let uris = [];
+			if (substr(input, 0, 8) == 'https://') {
+				const raw = trim(runCmd(`uclient-fetch -q -T 12 -O - ${shellquote(input)} 2>/dev/null`));
+				if (!length(raw)) return { ok: false, error: 'Failed to fetch subscription URL' };
+				let decoded = raw;
+				if (!match(raw, /(vmess|vless|trojan|ss|hy2|hysteria2):\/\//)) {
+					decoded = safeB64Dec(raw) || raw;
+				}
+				for (let line in split(replace(decoded, /\r\n/g, '\n'), '\n')) {
+					const l = trim(line);
+					if (match(l, /^(vmess|vless|trojan|ss|hy2|hysteria2):\/\//)) {
+						push(uris, l);
+						if (length(uris) >= 25) break;
+					}
+				}
+			} else {
+				for (let line in split(replace(input, /\r\n/g, '\n'), '\n')) {
+					const l = trim(line);
+					if (match(l, /^(vmess|vless|trojan|ss|hy2|hysteria2):\/\//)) push(uris, l);
+				}
+			}
+
+			if (length(uris) == 0) {
+				return { ok: false, error: 'No valid vmess://, vless://, trojan://, ss://, or hy2:// links found' };
+			}
+
+			const created = [];
+			for (let u in uris) {
+				const parsed = buildSingboxFromUri(u, length(uris) == 1 ? trim(req.args.name || '') : '');
+				if (!parsed) continue;
+				let id = slugify(parsed.name);
+				if (stat(`${SB_DIR}/${id}.json`)) id = `${id}-${time() % 10000}-${length(created)}`;
+				writeJsonFile(`${SB_DIR}/${id}.json`, parsed.config, 0o600);
+				const meta = { id, name: parsed.name, protocol: parsed.protocol, server: parsed.server, port: parsed.port, created_at: time() };
+				writeJsonFile(`${SB_DIR}/${id}.meta.json`, meta, 0o600);
+				push(created, meta);
+			}
+
+			if (length(created) == 0) return { ok: false, error: 'Could not parse link format' };
+			return { ok: true, count: length(created), profiles: created };
+		}
+	},
+
+	sbConnect: {
+		args: { id: 'string' },
+		call: function(req) {
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			const m = readJsonFile(`${SB_DIR}/${id}.meta.json`, null);
+			saveLastVpn('singbox', id, (m && m.name) || id);
+			runCmd(`${VPN_ENGINES} sb-connect ${shellquote(id)} 2>&1`);
+			return { ok: true, sb: getSbState() };
+		}
+	},
+
+	sbDisconnect: {
+		call: function() {
+			runCmd(`${VPN_ENGINES} sb-disconnect 2>&1`);
+			return { ok: true, sb: getSbState() };
+		}
+	},
+
+	sbDelete: {
+		args: { id: 'string' },
+		call: function(req) {
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			const cur = getSbState();
+			if (cur.active_id == id && cur.enabled) runCmd(`${VPN_ENGINES} sb-disconnect 2>&1`);
+			for (let ext in ['.json', '.meta.json']) {
+				const p = `${SB_DIR}/${id}${ext}`;
+				if (stat(p)) unlink(p);
+			}
+			return { ok: true };
+		}
+	},
+
+	sbPing: {
+		args: { id: 'string' },
+		call: function(req) {
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			const meta = readJsonFile(`${SB_DIR}/${id}.meta.json`, null);
+			if (!meta || !meta.server) return { ok: false, error: 'Profile not found' };
+			const srv = trim('' + meta.server);
+			if (!match(srv, /^[A-Za-z0-9.:-]+$/)) return { ok: false, error: 'Invalid server host' };
+			const out = runCmd(`ping -c 1 -W 2 ${shellquote(srv)} 2>/dev/null`);
+			const m = match(out, /time=([0-9.]+)[ \t]*ms/);
+			if (m) return { ok: true, id, ping_ms: int(m[1]) };
+			return { ok: true, id, ping_ms: null };
+		}
+	},
+
+	wanGet: {
+		call: function() {
+			const uci = cursor();
+			return {
+				proto: uci.get('network', 'wan', 'proto') || 'dhcp',
+				username: uci.get('network', 'wan', 'username') || '',
+				ipaddr: uci.get('network', 'wan', 'ipaddr') || '',
+				netmask: uci.get('network', 'wan', 'netmask') || '255.255.255.0',
+				gateway: uci.get('network', 'wan', 'gateway') || '',
+				dns: uci.get('network', 'wan', 'dns') || ''
+			};
+		}
+	},
+
+	wanSave: {
+		args: {
+			proto: 'string',
+			username: 'string',
+			password: 'string',
+			ipaddr: 'string',
+			netmask: 'string',
+			gateway: 'string',
+			dns: 'string'
+		},
+		call: function(req) {
+			const proto = req.args.proto || 'dhcp';
+			if (proto != 'dhcp' && proto != 'pppoe' && proto != 'static') {
+				return { ok: false, error: 'Unsupported WAN protocol' };
+			}
+			const uci = cursor();
+			uci.set('network', 'wan', 'proto', proto);
+			if (proto == 'pppoe') {
+				uci.set('network', 'wan', 'username', trim(req.args.username || ''));
+				if (length(req.args.password || '') > 0) {
+					uci.set('network', 'wan', 'password', req.args.password);
+				}
+			} else if (proto == 'static') {
+				uci.set('network', 'wan', 'ipaddr', trim(req.args.ipaddr || ''));
+				uci.set('network', 'wan', 'netmask', trim(req.args.netmask || '255.255.255.0'));
+				uci.set('network', 'wan', 'gateway', trim(req.args.gateway || ''));
+			}
+			const dns = trim(req.args.dns || '');
+			if (length(dns) > 0) {
+				uci.set('network', 'wan', 'peerdns', '0');
+				uci.set('network', 'wan', 'dns', split(dns, /[ \t,]+/));
+			} else {
+				uci.delete('network', 'wan', 'peerdns');
+				uci.delete('network', 'wan', 'dns');
+			}
+			uci.commit('network');
+			runCmd('(sleep 1; ifup wan) >/dev/null 2>&1 &');
+			return { ok: true };
+		}
+	},
+
+	systemSetPassword: {
+		args: { password: 'string' },
+		call: function(req) {
+			const pw = req.args.password || '';
+			if (length(pw) < 4) return { ok: false, error: 'Password must be at least 4 characters' };
+			const fd = popen('passwd root >/dev/null 2>&1', 'w');
+			if (!fd) return { ok: false, error: 'Failed to invoke passwd' };
+			fd.write(`${pw}\n${pw}\n`);
+			const rc = fd.close();
+			return { ok: (rc == 0) };
+		}
+	},
+
+	systemSetHostname: {
+		args: { hostname: 'string' },
+		call: function(req) {
+			const hn = trim(req.args.hostname || '');
+			if (!match(hn, /^[A-Za-z0-9-]{1,32}$/)) {
+				return { ok: false, error: 'Hostname must be letters, numbers, and hyphens only' };
+			}
+			const uci = cursor();
+			uci.set('system', '@system[0]', 'hostname', hn);
+			uci.commit('system');
+			runCmd('/etc/init.d/system reload >/dev/null 2>&1');
+			return { ok: true, hostname: hn };
+		}
+	},
+
+	systemReboot: {
+		call: function() {
+			runCmd('(sleep 2; reboot) >/dev/null 2>&1 &');
+			return { ok: true };
+		}
+	},
+
+	uplinkGet: {
+		call: function() {
+			return getUplinkState(null);
+		}
+	},
+
+	uplinkScan: {
+		call: function() {
+			return { networks: scanNearbyWifi() };
+		}
+	},
+
+	uplinkSaveWifi: {
+		args: { enabled: true, ssid: 'string', password: 'string', band: 'string', encryption: 'string' },
+		call: function(req) {
+			const uci = cursor();
+			if (!req.args.enabled) {
+				if (uci.get('wireless', 'kayos_wwan')) {
+					uci.set('wireless', 'kayos_wwan', 'disabled', '1');
+					uci.commit('wireless');
+					runCmd('(sleep 1; ifdown wwan; wifi reload) >/dev/null 2>&1 &');
+				}
+				return { ok: true, uplink: getUplinkState(null) };
+			}
+
+			const ssid = trim(req.args.ssid || '');
+			const pass = req.args.password || '';
+			const wantBand = (req.args.band == '5g') ? '5g' : '2g';
+			let enc = req.args.encryption || (length(pass) > 0 ? 'psk2' : 'none');
+			if (enc != 'psk2' && enc != 'sae-mixed' && enc != 'none') enc = 'psk2';
+			if (!length(ssid)) return { ok: false, error: 'Wi-Fi SSID is required' };
+			if (enc != 'none' && length(pass) < 8) return { ok: false, error: 'Wi-Fi password must be at least 8 characters' };
+
+			let targetRadio = 'radio0';
+			uci.foreach('wireless', 'wifi-device', s => {
+				if (s.band == wantBand) targetRadio = s['.name'];
+			});
+
+			// Ensure network.wwan interface
+			uci.set('network', 'wwan', 'interface');
+			uci.set('network', 'wwan', 'proto', 'dhcp');
+			uci.commit('network');
+
+			// Ensure wwan is inside firewall 'wan' zone
+			let wanZoneSec = null;
+			uci.foreach('firewall', 'zone', z => {
+				if (z.name == 'wan') wanZoneSec = z['.name'];
+			});
+			if (wanZoneSec) {
+				const nets = uci.get('firewall', wanZoneSec, 'network') || [];
+				const netArr = (type(nets) == 'array') ? nets : [nets];
+				if (index(netArr, 'wwan') < 0) {
+					push(netArr, 'wwan');
+					uci.set('firewall', wanZoneSec, 'network', netArr);
+					uci.commit('firewall');
+				}
+			}
+
+			// Configure STA interface & auto channel on matching radio
+			uci.set('wireless', targetRadio, 'disabled', '0');
+			uci.set('wireless', targetRadio, 'channel', 'auto');
+			uci.set('wireless', 'kayos_wwan', 'wifi-iface');
+			uci.set('wireless', 'kayos_wwan', 'device', targetRadio);
+			uci.set('wireless', 'kayos_wwan', 'network', 'wwan');
+			uci.set('wireless', 'kayos_wwan', 'mode', 'sta');
+			uci.set('wireless', 'kayos_wwan', 'ssid', ssid);
+			uci.set('wireless', 'kayos_wwan', 'encryption', enc);
+			if (enc == 'none') uci.delete('wireless', 'kayos_wwan', 'key');
+			else uci.set('wireless', 'kayos_wwan', 'key', pass);
+			uci.set('wireless', 'kayos_wwan', 'disabled', '0');
+			uci.commit('wireless');
+
+			runCmd('(sleep 1; /etc/init.d/network reload; /etc/init.d/firewall reload; wifi reload) >/dev/null 2>&1 &');
+			return { ok: true, radio: targetRadio, uplink: getUplinkState(null) };
+		}
+	},
+
+	uplinkUseWired: {
+		args: {
+			proto: 'string',
+			username: 'string',
+			password: 'string',
+			ipaddr: 'string',
+			netmask: 'string',
+			gateway: 'string',
+			dns: 'string'
+		},
+		call: function(req) {
+			const uci = cursor();
+			if (uci.get('wireless', 'kayos_wwan')) {
+				uci.set('wireless', 'kayos_wwan', 'disabled', '1');
+				uci.commit('wireless');
+			}
+			const proto = req.args.proto || 'dhcp';
+			if (proto != 'dhcp' && proto != 'pppoe' && proto != 'static') {
+				return { ok: false, error: 'Unsupported WAN protocol' };
+			}
+			uci.set('network', 'wan', 'proto', proto);
+			if (proto == 'pppoe') {
+				uci.set('network', 'wan', 'username', trim(req.args.username || ''));
+				if (length(req.args.password || '') > 0) uci.set('network', 'wan', 'password', req.args.password);
+			} else if (proto == 'static') {
+				uci.set('network', 'wan', 'ipaddr', trim(req.args.ipaddr || ''));
+				uci.set('network', 'wan', 'netmask', trim(req.args.netmask || '255.255.255.0'));
+				uci.set('network', 'wan', 'gateway', trim(req.args.gateway || ''));
+			}
+			const dns = trim(req.args.dns || '');
+			if (length(dns) > 0) {
+				uci.set('network', 'wan', 'peerdns', '0');
+				uci.set('network', 'wan', 'dns', split(dns, /[ \t,]+/));
+			} else {
+				uci.delete('network', 'wan', 'peerdns');
+				uci.delete('network', 'wan', 'dns');
+			}
+			uci.commit('network');
+			runCmd('(sleep 1; ifdown wwan; wifi reload; ifup wan) >/dev/null 2>&1 &');
+			return { ok: true, uplink: getUplinkState(null) };
+		}
+	},
+
+	bypassGet: {
+		call: function() {
+			return getBypassState();
+		}
+	},
+
+	bypassSave: {
+		args: { enabled: true, url: 'string', custom_text: 'string' },
+		call: function(req) {
+			ensureDirs();
+			const url = trim(req.args.url || BYPASS_DEFAULT_URL);
+			if (length(url) > 0 && !match(url, /^https:\/\//)) {
+				return { ok: false, error: 'GitHub URL must start with https://' };
+			}
+			const cur = parseBypassConf();
+			const enabledVal = req.args.enabled ? '1' : '0';
+			const confText = `BYPASS_ENABLED=${enabledVal}\nBYPASS_URL='${replace(url, "'", "")}'\nUPDATED_AT=${cur.updated_at || 0}\n`;
+			writefile(BYPASS_CONF, confText);
+			chmod(BYPASS_CONF, 0o600);
+			writefile(BYPASS_CUSTOM, (req.args.custom_text || '') + '\n');
+			chmod(BYPASS_CUSTOM, 0o600);
+			runCmd(`${BYPASS_CTL} apply 2>&1`);
+			return { ok: true, bypass: getBypassState() };
+		}
+	},
+
+	bypassUpdate: {
+		call: function() {
+			ensureDirs();
+			const out = trim(runCmd(`${BYPASS_CTL} update 2>&1`));
+			if (substr(out, 0, 3) == 'OK:') {
+				return { ok: true, bypass: getBypassState() };
+			}
+			return { ok: false, error: out || 'Update failed', bypass: getBypassState() };
+		}
+	},
+
+	uiLayoutGet: {
+		call: function() {
+			const layout = readJsonFile(UI_LAYOUT_FILE, null);
+			return { ok: true, layout: layout };
+		}
+	},
+
+	uiLayoutSave: {
+		args: { layout: 'string' },
+		call: function(req) {
+			ensureDirs();
+			const raw = req.args.layout || '';
+			if (length(raw) < 2 || length(raw) > 8192) {
+				return { ok: false, error: 'Invalid layout payload' };
+			}
+			let parsed = null;
+			try {
+				parsed = json(raw);
+			} catch (e) {
+				return { ok: false, error: 'Malformed JSON' };
+			}
+			if (type(parsed) != 'object') {
+				return { ok: false, error: 'Layout must be an object' };
+			}
+			writeJsonFile(UI_LAYOUT_FILE, parsed, 0o600);
+			return { ok: true, layout: parsed };
+		}
+	},
+
+	memberConfigGet: {
+		call: function() {
+			return { ok: true, member: getMemberConfig() };
+		}
+	},
+
+	memberConfigSave: {
+		args: {
+			enabled: true,
+			password: 'string',
+			allow_vpn: true,
+			allow_wifi_qr: false
+		},
+		call: function(req) {
+			ensureDirs();
+			const enabled = !!req.args.enabled;
+			const pass = req.args.password || '';
+			const uci = cursor();
+			const existingHash = uci.get('rpcd', 'kayos_member', 'password') || '';
+
+			if (enabled) {
+				let hash = existingHash;
+				if (length(pass) > 0) {
+					if (length(pass) < 4) {
+						return { ok: false, error: 'Member password must be at least 4 characters' };
+					}
+					hash = trim(runCmd('/usr/sbin/uhttpd -m ' + shellquote(pass) + ' 2>/dev/null'));
+					if (substr(hash, 0, 3) != '$1$') {
+						return { ok: false, error: 'Failed to hash member password' };
+					}
+				}
+				if (length(hash) == 0) {
+					return { ok: false, error: 'Member password must be at least 4 characters' };
+				}
+				uci.set('rpcd', 'kayos_member', 'login');
+				uci.set('rpcd', 'kayos_member', 'username', 'user');
+				uci.set('rpcd', 'kayos_member', 'password', hash);
+				uci.set('rpcd', 'kayos_member', 'read', ['kayos-member']);
+				uci.set('rpcd', 'kayos_member', 'write', ['kayos-member']);
+			} else {
+				if (uci.get('rpcd', 'kayos_member')) {
+					uci.delete('rpcd', 'kayos_member');
+				}
+			}
+			uci.commit('rpcd');
+			runCmd('/etc/init.d/rpcd reload >/dev/null 2>&1 || true');
+
+			writeJsonFile(MEMBER_CONF_FILE, {
+				enabled: enabled,
+				allow_vpn: !!req.args.allow_vpn,
+				allow_wifi_qr: !!req.args.allow_wifi_qr
+			}, 0o600);
+			return { ok: true, member: getMemberConfig() };
+		}
+	},
+
+	memberOverview: {
+		call: function() {
+			const bi = getBoardInfo();
+			const board = bi.board;
+			const info = bi.info;
+			const ubus = bi.ubus;
+			const uplink = getUplinkState(ubus);
+			const activeUp = (uplink.mode == 'wifi' && uplink.wwan.up) ? uplink.wwan : uplink.wan;
+			const wan = {
+				up: !!activeUp.up,
+				proto: uplink.mode == 'wifi' ? 'wifi' : uplink.wan.proto,
+				rx_bytes: activeUp.rx_bytes || 0,
+				tx_bytes: activeUp.tx_bytes || 0
+			};
+
+			const vpn = getVpnStatus();
+			const ovpnProfiles = listVpnProfiles();
+			const wg = getWgState();
+			const sb = getSbState();
+			const mcfg = getMemberConfig();
+			const devices = getDevicesList();
+			let onlineCount = 0;
+			for (let d in devices) {
+				if (d.online) onlineCount++;
+			}
+
+			const totalProfiles = length(ovpnProfiles) + length(wg.profiles) + length(sb.profiles);
+			let last = getLastVpn();
+			if (!last || !last.id) {
+				if (length(ovpnProfiles) > 0) last = { engine: 'openvpn', id: ovpnProfiles[0].id, name: ovpnProfiles[0].name };
+				else if (length(wg.profiles) > 0) last = { engine: 'wireguard', id: wg.profiles[0].id, name: wg.profiles[0].name };
+				else if (length(sb.profiles) > 0) last = { engine: 'singbox', id: sb.profiles[0].id, name: sb.profiles[0].name };
+			}
+
+			let activeEngine = 'none';
+			let activeId = '';
+			let activeName = '';
+			let activeEnabled = false;
+			let activeRunning = false;
+			let activeConnected = false;
+			let activeTunIp = '';
+			let activeRx = 0;
+			let activeTx = 0;
+
+			if (vpn.enabled || vpn.running || vpn.connected) {
+				activeEngine = 'openvpn';
+				activeId = vpn.active_id || '';
+				activeName = vpn.active_name || activeId;
+				activeEnabled = !!vpn.enabled;
+				activeRunning = !!vpn.running;
+				activeConnected = !!vpn.connected;
+				activeTunIp = vpn.tun_ip || '';
+				activeRx = vpn.rx_bytes || 0;
+				activeTx = vpn.tx_bytes || 0;
+			} else if (wg.enabled || wg.connected) {
+				activeEngine = 'wireguard';
+				activeId = wg.active_id || '';
+				activeName = wg.active_name || activeId;
+				activeEnabled = !!wg.enabled;
+				activeRunning = !!wg.connected;
+				activeConnected = !!wg.connected;
+				activeTunIp = wg.tun_ip || '';
+				activeRx = wg.rx_bytes || 0;
+				activeTx = wg.tx_bytes || 0;
+			} else if (sb.enabled || sb.running || sb.connected) {
+				activeEngine = 'singbox';
+				activeId = sb.active_id || '';
+				activeName = sb.active_name || activeId;
+				activeEnabled = !!sb.enabled;
+				activeRunning = !!sb.running;
+				activeConnected = !!sb.connected;
+				activeTunIp = sb.tun_ip || '';
+				activeRx = sb.rx_bytes || 0;
+				activeTx = sb.tx_bytes || 0;
+			}
+
+			let wifiQr = null;
+			if (mcfg.allow_wifi_qr) {
+				const w = getWifiSummary();
+				wifiQr = {
+					ssid: w.home.ssid || 'KayOS-WiFi',
+					password: w.home.password || '',
+					encryption: w.home.encryption || 'psk2'
+				};
+			}
+
+			return {
+				system: {
+					hostname: board.hostname || 'KayOS',
+					model: board.model || 'OpenWrt Router',
+					release: (board.release && board.release.version) || '',
+					uptime: info.uptime || 0,
+					version: KAYOS_VERSION
+				},
+				wan: wan,
+				vpn: {
+					enabled: activeEnabled,
+					running: activeRunning,
+					connected: activeConnected,
+					engine: activeEngine,
+					active_id: activeId,
+					active_name: activeName,
+					tun_ip: activeTunIp,
+					rx_bytes: activeRx,
+					tx_bytes: activeTx,
+					total_profiles: totalProfiles,
+					last_engine: (last && last.engine) || '',
+					last_id: (last && last.id) || '',
+					last_name: (last && last.name) || ''
+				},
+				devices_online: onlineCount,
+				member: {
+					allow_vpn: mcfg.allow_vpn,
+					allow_wifi_qr: mcfg.allow_wifi_qr
+				},
+				wifi_qr: wifiQr
+			};
+		}
+	},
+
+	memberVpnList: {
+		call: function() {
+			const mcfg = getMemberConfig();
+			if (!mcfg.allow_vpn) return { ok: false, profiles: [] };
+			const list = [];
+			for (let p in listVpnProfiles()) {
+				push(list, { engine: 'openvpn', tag: 'OVPN', id: p.id, name: p.name || p.id });
+			}
+			const wg = getWgState();
+			for (let p in wg.profiles) {
+				push(list, { engine: 'wireguard', tag: 'WG', id: p.id, name: p.name || p.id });
+			}
+			const sb = getSbState();
+			let sbCount = 0;
+			for (let p in sb.profiles) {
+				if (sbCount >= 12) break;
+				push(list, { engine: 'singbox', tag: 'V2Ray', id: p.id, name: p.name || p.id });
+				sbCount++;
+			}
+			return { ok: true, profiles: list };
+		}
+	},
+
+	memberVpnToggle: {
+		call: function() {
+			const mcfg = getMemberConfig();
+			if (!mcfg.allow_vpn) return { ok: false, error: 'VPN control is disabled for standard users' };
+			const vpn = getVpnStatus();
+			const wg = getWgState();
+			const sb = getSbState();
+			if (vpn.enabled || vpn.running || wg.enabled || sb.enabled || sb.running) {
+				runCmd(`${VPN_ENGINES} stop-all 2>&1`);
+				return { ok: true, action: 'disconnected' };
+			}
+			let last = getLastVpn();
+			const ovpnProfiles = listVpnProfiles();
+			if (!last || !last.id) {
+				if (length(ovpnProfiles) > 0) last = { engine: 'openvpn', id: ovpnProfiles[0].id, name: ovpnProfiles[0].name };
+				else if (length(wg.profiles) > 0) last = { engine: 'wireguard', id: wg.profiles[0].id, name: wg.profiles[0].name };
+				else if (length(sb.profiles) > 0) last = { engine: 'singbox', id: sb.profiles[0].id, name: sb.profiles[0].name };
+			}
+			if (!last || !last.id) return { ok: false, error: 'no_profiles' };
+			if (last.engine == 'openvpn' && stat(`${OVPN_DIR}/${last.id}.ovpn`)) {
+				runCmd(`${OVPN_CTL} connect ${shellquote(last.id)} 2>&1`);
+				return { ok: true, action: 'connected', engine: 'openvpn', id: last.id };
+			}
+			if (last.engine == 'wireguard' && stat(`${WG_DIR}/${last.id}.json`)) {
+				runCmd(`${VPN_ENGINES} wg-connect ${shellquote(last.id)} 2>&1`);
+				return { ok: true, action: 'connected', engine: 'wireguard', id: last.id };
+			}
+			if (last.engine == 'singbox' && stat(`${SB_DIR}/${last.id}.json`)) {
+				runCmd(`${VPN_ENGINES} sb-connect ${shellquote(last.id)} 2>&1`);
+				return { ok: true, action: 'connected', engine: 'singbox', id: last.id };
+			}
+			return { ok: false, error: 'no_profiles' };
+		}
+	},
+
+	memberVpnSwitch: {
+		args: { engine: 'string', id: 'string' },
+		call: function(req) {
+			const mcfg = getMemberConfig();
+			if (!mcfg.allow_vpn) return { ok: false, error: 'VPN control is disabled for standard users' };
+			const engine = req.args.engine || '';
+			const id = req.args.id || '';
+			if (!match(id, /^[a-z0-9_-]{1,48}$/)) return { ok: false, error: 'Invalid id' };
+			if (engine == 'openvpn' && stat(`${OVPN_DIR}/${id}.ovpn`)) {
+				runCmd(`${OVPN_CTL} connect ${shellquote(id)} 2>&1`);
+				return { ok: true };
+			}
+			if (engine == 'wireguard' && stat(`${WG_DIR}/${id}.json`)) {
+				runCmd(`${VPN_ENGINES} wg-connect ${shellquote(id)} 2>&1`);
+				return { ok: true };
+			}
+			if (engine == 'singbox' && stat(`${SB_DIR}/${id}.json`)) {
+				runCmd(`${VPN_ENGINES} sb-connect ${shellquote(id)} 2>&1`);
+				return { ok: true };
+			}
+			return { ok: false, error: 'Profile not found' };
+		}
+	}
+};
+
+return { kayos: methods };

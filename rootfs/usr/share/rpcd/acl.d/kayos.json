@@ -1,0 +1,39 @@
+{
+	"unauthenticated": {
+		"description": "Allow KayOS login screen metadata probe",
+		"read": {
+			"ubus": {
+				"kayos": [ "probe" ]
+			}
+		}
+	},
+	"kayos-member": {
+		"description": "Restricted daily dashboard access for standard KayOS users",
+		"read": {
+			"ubus": {
+				"kayos": [ "probe", "memberOverview", "netCheck", "memberVpnList" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"kayos": [ "memberVpnToggle", "memberVpnSwitch" ]
+			}
+		}
+	},
+	"kayos-admin": {
+		"description": "Full access to KayOS router management API",
+		"read": {
+			"ubus": {
+				"kayos": [ "*" ],
+				"system": [ "board", "info" ],
+				"network.interface": [ "dump" ],
+				"network.device": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"kayos": [ "*" ]
+			}
+		}
+	}
+}

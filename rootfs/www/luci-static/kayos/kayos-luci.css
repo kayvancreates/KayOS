@@ -1,0 +1,443 @@
+/* Advanced KayOS — Glass Theme Overlay for OpenWrt LuCI */
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('/kayos/fonts/Vazirmatn.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+html[data-theme="dark"] {
+  --k-bg: radial-gradient(120% 80% at 15% 0%, #1b2a4a 0%, #0d111a 48%, #07090f 100%);
+  --k-glass: rgba(255, 255, 255, 0.075);
+  --k-glass-hover: rgba(255, 255, 255, 0.12);
+  --k-glass-strong: rgba(18, 23, 36, 0.90);
+  --k-border: rgba(255, 255, 255, 0.13);
+  --k-text: #f5f7fb;
+  --k-muted: rgba(245, 247, 251, 0.62);
+  --k-input: rgba(0, 0, 0, 0.30);
+  --k-row-alt: rgba(255, 255, 255, 0.03);
+}
+
+html[data-theme="light"] {
+  --k-bg: radial-gradient(120% 80% at 15% 0%, #dce9ff 0%, #eef2f8 50%, #e7ebf2 100%);
+  --k-glass: rgba(255, 255, 255, 0.78);
+  --k-glass-hover: rgba(255, 255, 255, 0.94);
+  --k-glass-strong: rgba(255, 255, 255, 0.94);
+  --k-border: rgba(15, 23, 42, 0.10);
+  --k-text: #1d1d1f;
+  --k-muted: rgba(29, 29, 31, 0.58);
+  --k-input: rgba(15, 23, 42, 0.045);
+  --k-row-alt: rgba(15, 23, 42, 0.025);
+}
+
+html, body {
+  background: var(--k-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--k-text) !important;
+  font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif !important;
+  -webkit-font-smoothing: antialiased;
+  padding-top: 0 !important;
+  margin: 0 !important;
+}
+
+/* Frosted Apple Sticky Header — Zero Top Gap */
+header.kayos-adv-header {
+  position: sticky !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 800 !important;
+  background: var(--k-glass-strong) !important;
+  backdrop-filter: blur(22px) !important;
+  -webkit-backdrop-filter: blur(22px) !important;
+  border-bottom: 1px solid var(--k-border) !important;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22) !important;
+  min-height: 60px !important;
+  padding: 10px 22px !important;
+  margin: 0 !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 10px !important;
+}
+
+header .brand.kayos-brand {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  margin-inline-end: 12px !important;
+  color: var(--k-text) !important;
+  font-weight: 700 !important;
+  font-size: 16px !important;
+  letter-spacing: -0.02em !important;
+  padding: 4px 6px 4px 0 !important;
+  line-height: 1.2 !important;
+  text-decoration: none !important;
+}
+
+.kayos-brand-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(10, 132, 255, 0.35);
+}
+
+header .nav {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+header .nav > li > a {
+  color: var(--k-muted) !important;
+  font-weight: 600 !important;
+  font-size: 13.5px !important;
+  padding: 7px 14px !important;
+  line-height: 1.3 !important;
+  border-radius: 999px !important;
+  transition: all 0.16s ease !important;
+}
+header .nav > li > a:hover, header .nav > li.active > a {
+  color: var(--k-text) !important;
+  background: var(--k-glass) !important;
+}
+
+header .dropdown-menu {
+  background: var(--k-glass-strong) !important;
+  backdrop-filter: blur(22px) !important;
+  -webkit-backdrop-filter: blur(22px) !important;
+  border: 1px solid var(--k-border) !important;
+  border-radius: 16px !important;
+  padding: 6px !important;
+  margin-top: 6px !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35) !important;
+}
+header .dropdown-menu > li > a {
+  color: var(--k-text) !important;
+  border-radius: 10px !important;
+  padding: 7px 14px !important;
+  line-height: 1.4 !important;
+}
+header .dropdown-menu > li > a:hover {
+  background: #007AFF !important;
+  color: #fff !important;
+}
+
+.kayos-adv-right {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kayos-pill-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--k-border);
+  background: var(--k-glass);
+  color: var(--k-text) !important;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.kayos-pill-link:hover {
+  background: #007AFF;
+  border-color: #007AFF;
+  color: #fff !important;
+}
+
+/* LuCI Header Indicators (REFRESHING / UNSAVED CHANGES) as Apple Pills */
+#indicators {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  float: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+#indicators > span {
+  display: inline-flex !important;
+  align-items: center !important;
+  border-radius: 999px !important;
+  padding: 5px 12px !important;
+  margin: 0 !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  border: 1px solid rgba(0, 122, 255, 0.35) !important;
+  background: rgba(0, 122, 255, 0.18) !important;
+  color: var(--k-text) !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+#indicators > span[data-style="active"] {
+  background: #007AFF !important;
+  border-color: #007AFF !important;
+  color: #fff !important;
+}
+
+/* Main Container & Headings */
+#maincontent.container {
+  max-width: 1100px !important;
+  padding: 22px 20px 36px !important;
+}
+
+h2 {
+  color: var(--k-text) !important;
+  font-size: 22px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+  margin: 10px 0 16px !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+h3, h4, legend {
+  color: var(--k-text) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.015em !important;
+  border-color: var(--k-border) !important;
+  margin-top: 0 !important;
+  margin-bottom: 12px !important;
+}
+
+/* Glass Section Cards */
+.cbi-section, .cbi-section-node, .panel-body {
+  background: var(--k-glass) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border: 1px solid var(--k-border) !important;
+  border-radius: 22px !important;
+  padding: 20px 24px !important;
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.18) !important;
+  margin-bottom: 20px !important;
+}
+.cbi-section .cbi-section-node {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 4px 0 !important;
+  margin-bottom: 0 !important;
+  backdrop-filter: none !important;
+}
+
+/* Section HIDE / Collapse Buttons */
+.cbi-section > h3, .cbi-section > .cbi-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cbi-section button, .view-hide, button.cbi-button-neutral {
+  border-radius: 999px !important;
+  padding: 5px 13px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+}
+
+/* Tables & Key-Value Rows */
+.table, table {
+  border-color: var(--k-border) !important;
+  color: var(--k-text) !important;
+  margin-bottom: 0 !important;
+}
+.tr, tr {
+  border-color: var(--k-border) !important;
+}
+.table .td, .table .th, td, th {
+  border-color: var(--k-border) !important;
+  color: var(--k-text) !important;
+  padding: 11px 12px !important;
+  line-height: 1.5 !important;
+  vertical-align: middle !important;
+}
+.cbi-rowstyle-2 {
+  background: var(--k-row-alt) !important;
+}
+
+/* Form Rows & Page Actions */
+.cbi-value {
+  padding: 10px 0 !important;
+  gap: 12px !important;
+}
+.cbi-value-title {
+  padding-top: 6px !important;
+  color: var(--k-muted) !important;
+  font-weight: 600 !important;
+}
+.cbi-page-actions {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 10px !important;
+  margin-top: 18px !important;
+  padding-top: 14px !important;
+  border-top: 1px solid var(--k-border) !important;
+}
+
+/* Progress Bars */
+.cbi-progressbar {
+  background: var(--k-input) !important;
+  border: 1px solid var(--k-border) !important;
+  border-radius: 999px !important;
+  overflow: hidden !important;
+  height: 18px !important;
+}
+.cbi-progressbar > div {
+  background: linear-gradient(90deg, #007AFF, #34C759) !important;
+  border-radius: 999px !important;
+}
+
+/* Buttons */
+.btn, .cbi-button {
+  border-radius: 999px !important;
+  border: 1px solid var(--k-border) !important;
+  background: var(--k-glass) !important;
+  color: var(--k-text) !important;
+  font-weight: 600 !important;
+  padding: 7px 15px !important;
+  line-height: 1.35 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  transition: all 0.16s ease !important;
+}
+.btn:hover, .cbi-button:hover {
+  background: var(--k-glass-hover) !important;
+  border-color: #007AFF !important;
+}
+.cbi-button-positive, .cbi-button-save, .cbi-button-apply, .btn.primary, .cbi-button-action.important {
+  background: #007AFF !important;
+  border-color: #007AFF !important;
+  color: #fff !important;
+}
+.cbi-button-negative, .cbi-button-remove, .cbi-button-reset {
+  background: rgba(255, 59, 48, 0.16) !important;
+  border-color: rgba(255, 59, 48, 0.4) !important;
+  color: #FF3B30 !important;
+}
+
+/* Inputs & Selects */
+input[type="text"], input[type="password"], select, textarea {
+  background: var(--k-input) !important;
+  color: var(--k-text) !important;
+  border: 1px solid var(--k-border) !important;
+  border-radius: 12px !important;
+  padding: 8px 12px !important;
+  line-height: 1.4 !important;
+}
+input:focus, select:focus, textarea:focus {
+  border-color: #007AFF !important;
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.20) !important;
+  outline: none !important;
+}
+
+/* Tabs */
+.tabs, .cbi-tabmenu {
+  border-bottom: 1px solid var(--k-border) !important;
+  margin-bottom: 16px !important;
+  padding-bottom: 6px !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+.tabs > li, .cbi-tabmenu > li {
+  border-radius: 999px !important;
+  margin: 0 !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+}
+.tabs > li.active, .cbi-tabmenu > li.cbi-tab {
+  background: #007AFF !important;
+  border-color: #007AFF !important;
+}
+.tabs > li.active > a, .cbi-tabmenu > li.cbi-tab > a {
+  color: #fff !important;
+}
+.tabs > li > a, .cbi-tabmenu > li > a {
+  color: var(--k-muted) !important;
+  font-weight: 600 !important;
+  padding: 7px 14px !important;
+  line-height: 1.3 !important;
+}
+
+/* Alerts & Modals */
+.alert-message {
+  border-radius: 20px !important;
+  border: 1px solid var(--k-border) !important;
+  backdrop-filter: blur(18px) !important;
+  padding: 16px 20px !important;
+  margin: 0 0 20px 0 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+.alert-message h4 {
+  margin: 0 0 6px 0 !important;
+  font-size: 15px !important;
+}
+.alert-message p {
+  margin: 0 !important;
+  line-height: 1.55 !important;
+}
+.alert-message .right {
+  margin-top: 12px !important;
+}
+.alert-message.warning {
+  background: rgba(255, 149, 0, 0.16) !important;
+  border-color: rgba(255, 149, 0, 0.40) !important;
+  color: var(--k-text) !important;
+}
+.alert-message.error {
+  background: rgba(255, 59, 48, 0.16) !important;
+  border-color: rgba(255, 59, 48, 0.40) !important;
+  color: var(--k-text) !important;
+}
+.modal {
+  background: var(--k-glass-strong) !important;
+  border: 1px solid var(--k-border) !important;
+  border-radius: 24px !important;
+  padding: 22px !important;
+  color: var(--k-text) !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* Clean Compact Footer (Zero Extra Bottom Blank Space) */
+footer.kayos-adv-footer {
+  max-width: 1060px;
+  margin: 8px auto 28px !important;
+  padding: 14px 20px !important;
+  min-height: 0 !important;
+  height: auto !important;
+  border-radius: 18px !important;
+  background: var(--k-glass) !important;
+  border: 1px solid var(--k-border) !important;
+  color: var(--k-muted) !important;
+  font-size: 12.5px !important;
+  line-height: 1.5 !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+}
+footer.kayos-adv-footer a {
+  color: var(--k-text) !important;
+  font-weight: 600 !important;
+}
+footer.kayos-adv-footer .breadcrumb {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+}
