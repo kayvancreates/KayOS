@@ -120,6 +120,19 @@ case "$cmd" in
 		fi
 		/etc/init.d/kayos-vpn enable >/dev/null 2>&1 || true
 		/etc/init.d/kayos-vpn restart >/dev/null 2>&1 || true
+		(
+			i=0
+			while [ "$i" -lt 15 ]; do
+				if [ -d /sys/class/net/tun0 ] && ip -4 addr show dev tun0 2>/dev/null | grep -q 'inet '; then
+					[ -x /usr/libexec/kayos/vpn-dns.sh ] && /usr/libexec/kayos/vpn-dns.sh enable
+					[ -x /usr/libexec/kayos/bypass-ctl.sh ] && /usr/libexec/kayos/bypass-ctl.sh refresh-route
+					[ -x /usr/libexec/kayos/led-ctl.sh ] && /usr/libexec/kayos/led-ctl.sh apply
+					break
+				fi
+				sleep 1
+				i=$((i + 1))
+			done
+		) >/dev/null 2>&1 &
 		[ -x /usr/libexec/kayos/bypass-ctl.sh ] && /usr/libexec/kayos/bypass-ctl.sh refresh-route >/dev/null 2>&1 || true
 		[ -x /usr/libexec/kayos/led-ctl.sh ] && /usr/libexec/kayos/led-ctl.sh apply >/dev/null 2>&1 || true
 		;;

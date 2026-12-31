@@ -53,7 +53,7 @@ apply_rules() {
 			info="$(ubus call "network.interface.${iface}" status 2>/dev/null || true)"
 			[ -n "$info" ] || continue
 			found_dev="$(echo "$info" | awk -F'"' '/"l3_device":/{print $4; exit}')"
-			found_gw="$(echo "$info" | awk -F'"' '/"nexthop":/{print $4; exit}')"
+			found_gw="$(echo "$info" | awk -F'"' '/"nexthop":/{if($4!="0.0.0.0" && $4!="::"){print $4; exit}}')"
 			if [ -n "$found_dev" ] && [ -n "$found_gw" ] && [ "$found_gw" != "0.0.0.0" ]; then
 				dev="$found_dev"
 				gw="$found_gw"

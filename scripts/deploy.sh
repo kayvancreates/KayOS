@@ -55,6 +55,10 @@ uci commit luci
 /etc/init.d/system reload >/dev/null 2>&1 || true
 /etc/init.d/rpcd restart
 /etc/init.d/uhttpd restart
+if [ -d /sys/class/net/tun0 ] || ip link show dev kayos_wg 2>/dev/null | grep -q 'UP'; then
+  /usr/libexec/kayos/vpn-dns.sh enable >/dev/null 2>&1 || true
+  /usr/libexec/kayos/bypass-ctl.sh refresh-route >/dev/null 2>&1 || true
+fi
 '
 
 echo "KayOS deployed successfully to $TARGET!"
