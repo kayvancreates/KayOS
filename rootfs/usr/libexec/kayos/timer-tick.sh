@@ -66,18 +66,26 @@ if (!sched) exit(0);
 
 const lt = localtime(time());
 const curMin = lt.hour * 60 + lt.min;
-const dow = lt.wday;
+// ucode counts Monday=1 ... Sunday=7, the UI counts Sunday=0 ... Saturday=6
+const today = lt.wday % 7;
+const yesterday = (today + 6) % 7;
+
+// A window that crosses midnight belongs to the day it started on
+function deviceBlocked(d) {
+	if (!d.enabled || !inWindow(curMin, d.start, d.end)) return false;
+	const days = d.days || [0, 1, 2, 3, 4, 5, 6];
+	const afterMidnight = parseMin(d.start) > parseMin(d.end) && curMin < parseMin(d.end);
+	return index(days, afterMidnight ? yesterday : today) >= 0;
+}
 
 const uci = cursor();
 let fwChanged = false;
-const devs = sched.devices || [];
-for (let d in devs) {
-	if (!d || !d.mac) continue;
-	const mac = lc(trim(d.mac));
+const devs = sched.devices || {};
+for (let key, d in devs) {
+	const mac = lc(trim(key));
+	if (!d || !match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) continue;
 	const ruleName = "kayos_sched_" + replace(mac, /:/g, "");
-	const days = d.days || [0, 1, 2, 3, 4, 5, 6];
-	const dayOk = (index(days, dow) >= 0);
-	const shouldBlock = !!d.enabled && dayOk && inWindow(curMin, d.start, d.end);
+	const shouldBlock = deviceBlocked(d);
 	const hasRule = (uci.get("firewall", ruleName) == "rule");
 	if (shouldBlock && !hasRule) {
 		uci.set("firewall", ruleName, "rule");
@@ -97,26 +105,44 @@ if (fwChanged) {
 	system("/etc/init.d/firewall reload >/dev/null 2>&1");
 }
 
-const ledSch = sched.led_night;
-if (ledSch && ledSch.enabled) {
-	const wantNight = inWindow(curMin, ledSch.start || "23:30", ledSch.end || "07:00");
-	const wantMode = wantNight ? "night" : "auto";
-	const ledRaw = readfile("/etc/kayos/led.conf") || "LED_MODE=auto\nLED_COLOR=#007aff\nLED_BRIGHTNESS=80\n";
-	const curM = match(ledRaw, /LED_MODE=([a-z]+)/);
-	const curMode = curM ? curM[1] : "auto";
-	if (curMode != wantMode) {
-		const nextRaw = replace(ledRaw, /LED_MODE=[a-z]+/, "LED_MODE=" + wantMode);
-		writefile("/etc/kayos/led.conf", nextRaw);
+// LED night mode: act only when the window starts or ends, so a manual change in
+// between is respected, and bring back the mode the user had before the night.
+const ledSch = sched.led_night || {};
+const wantNight = !!ledSch.enabled && inWindow(curMin, ledSch.start || "23:00", ledSch.end || "07:00");
+const stateFile = "/tmp/kayos-led-night";
+const lastState = trim(readfile(stateFile) || "");
+const nowState = wantNight ? "1" : "0";
+if (lastState != nowState) {
+	const conf = { LED_MODE: "auto", LED_COLOR: "#007aff", LED_BRIGHTNESS: "80", LED_PREV_MODE: "" };
+	for (let line in split(readfile("/etc/kayos/led.conf") || "", "\n")) {
+		const m = match(line, /^([A-Z_]+)=(.*)$/);
+		if (m) conf[m[1]] = replace(m[2], /[^a-zA-Z0-9#]/g, "");
+	}
+	let next = "";
+	let prevMode = "";
+	if (wantNight && conf.LED_MODE != "night") {
+		next = "night";
+		prevMode = conf.LED_MODE;
+	} else if (!wantNight && length(conf.LED_PREV_MODE) > 0) {
+		next = conf.LED_PREV_MODE;
+	}
+	if (length(next) > 0) {
+		const q = "\x27";
+		let txt = "LED_MODE=" + q + next + q + "\nLED_COLOR=" + q + conf.LED_COLOR + q + "\nLED_BRIGHTNESS=" + conf.LED_BRIGHTNESS + "\n";
+		if (length(prevMode) > 0) txt += "LED_PREV_MODE=" + q + prevMode + q + "\n";
+		writefile("/etc/kayos/led.conf", txt);
 		chmod("/etc/kayos/led.conf", 0o600);
 		system("/usr/libexec/kayos/led-ctl.sh apply >/dev/null 2>&1");
 	}
+	writefile(stateFile, nowState + "\n");
 }
 ' || true
 fi
 
-if [ -f /etc/kayos/led.conf ] && grep -q '^LED_MODE=auto' /etc/kayos/led.conf 2>/dev/null; then
+if [ -f /etc/kayos/led.conf ] && grep -q "^LED_MODE='\{0,1\}auto" /etc/kayos/led.conf 2>/dev/null; then
 	/usr/libexec/kayos/led-ctl.sh apply >/dev/null 2>&1 || true
 fi
 
+[ -x /usr/libexec/kayos/pause-ctl.sh ] && /usr/libexec/kayos/pause-ctl.sh sync >/dev/null 2>&1 || true
 [ -x /usr/libexec/kayos/traffic-ctl.sh ] && /usr/libexec/kayos/traffic-ctl.sh sync >/dev/null 2>&1 || true
 [ -x /usr/libexec/kayos/watchdog-ctl.sh ] && /usr/libexec/kayos/watchdog-ctl.sh tick >/dev/null 2>&1 || true

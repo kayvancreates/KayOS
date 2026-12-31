@@ -6,7 +6,7 @@ cmd="${1:-sync}"
 
 run_sync() {
 	ucode -e '
-import { popen, readfile, writefile, chmod } from "fs";
+import { popen, readfile, writefile, chmod, stat } from "fs";
 
 function runCmd(c) {
 	const p = popen(c, "r");
@@ -25,7 +25,10 @@ function readJson(path, fb) {
 const lt = localtime(time());
 const today = sprintf("%04d-%02d-%02d", lt.year, lt.mon, lt.mday);
 
-const store = readJson("/etc/kayos/traffic.json", { day: today, devices: {} });
+// Live numbers stay in RAM; flash gets a copy once an hour to avoid wearing it out
+const LIVE = "/tmp/kayos-traffic.json";
+const SAVED = "/etc/kayos/traffic.json";
+const store = readJson(LIVE, null) || readJson(SAVED, { day: today, devices: {} });
 if (store.day != today) {
 	store.day = today;
 	store.devices = {};
@@ -79,7 +82,7 @@ let first = true;
 for (let line in split(arp, "\n")) {
 	if (first) { first = false; continue; }
 	const cols = filter(split(trim(line), /[ \t]+/), x => length(x) > 0);
-	if (length(cols) >= 6 && cols[5] == "br-lan" && cols[3] != "00:00:00:00:00:00") {
+	if (length(cols) >= 6 && (cols[5] == "br-lan" || cols[5] == "br-kguest") && cols[3] != "00:00:00:00:00:00") {
 		if (match(cols[0], /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) && match(cols[3], /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/)) {
 			ipToMac[cols[0]] = lc(cols[3]);
 		}
@@ -101,8 +104,8 @@ if (needRebuild && length(keys(ipToMac)) > 0) {
 		"    type filter hook forward priority filter + 5; policy accept;"
 	];
 	for (let ip, mac in ipToMac) {
-		push(lines, sprintf("    iifname \"br-lan\" ip saddr %s counter comment \"tx:%s\"", ip, mac));
-		push(lines, sprintf("    oifname \"br-lan\" ip daddr %s counter comment \"rx:%s\"", ip, mac));
+		push(lines, sprintf("    iifname { \"br-lan\", \"br-kguest\" } ip saddr %s counter comment \"tx:%s\"", ip, mac));
+		push(lines, sprintf("    oifname { \"br-lan\", \"br-kguest\" } ip daddr %s counter comment \"rx:%s\"", ip, mac));
 	}
 	push(lines, "  }", "}");
 	writefile("/tmp/kayos-traffic.nft", join("\n", lines) + "\n");
@@ -113,8 +116,14 @@ if (needRebuild && length(keys(ipToMac)) > 0) {
 	writefile("/tmp/kayos-traffic-prev.json", sprintf("%.J\n", curCounters));
 }
 
-writefile("/etc/kayos/traffic.json", sprintf("%.J\n", store));
-chmod("/etc/kayos/traffic.json", 0o600);
+const text = sprintf("%.J\n", store);
+writefile(LIVE, text);
+chmod(LIVE, 0o600);
+const st = stat(SAVED);
+if (!st || time() - st.mtime >= 3600 || st.mtime > time()) {
+	writefile(SAVED, text);
+	chmod(SAVED, 0o600);
+}
 ' || true
 }
 
@@ -124,7 +133,7 @@ case "$cmd" in
 		;;
 	reset)
 		nft delete table inet kayos_traffic 2>/dev/null || true
-		rm -f /etc/kayos/traffic.json /tmp/kayos-traffic-prev.json
+		rm -f /etc/kayos/traffic.json /tmp/kayos-traffic.json /tmp/kayos-traffic-prev.json
 		run_sync
 		;;
 	*)

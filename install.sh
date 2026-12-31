@@ -30,8 +30,13 @@ fetch_file() {
 	fi
 }
 
-echo "1/4 Downloading latest KayOS archive..."
-fetch_file "$TAR_URL" "$TMP_DIR/kayos.tar.gz"
+if [ -n "${KAYOS_ARCHIVE:-}" ]; then
+	echo "1/4 Using the verified release archive..."
+	cp "$KAYOS_ARCHIVE" "$TMP_DIR/kayos.tar.gz"
+else
+	echo "1/4 Downloading latest KayOS archive..."
+	fetch_file "$TAR_URL" "$TMP_DIR/kayos.tar.gz"
+fi
 
 echo "2/4 Extracting files..."
 tar -xzf "$TMP_DIR/kayos.tar.gz" -C "$TMP_DIR"
@@ -40,6 +45,10 @@ if [ -z "$ROOTFS" ] || [ ! -d "$ROOTFS" ]; then
 	echo "Error: rootfs directory not found in downloaded archive." >&2
 	exit 1
 fi
+
+# System folders must stay owned by root, whoever built the archive
+chown -R 0:0 "$ROOTFS"
+KAYOS_VERSION="$(sed -n "s/^const KAYOS_VERSION = '\([0-9.]*\)';.*/\1/p" "$ROOTFS/usr/share/rpcd/ucode/kayos" | head -n 1)"
 
 if [ -f /www/index.html ] && [ ! -f /www/index.html.luci.bak ]; then
 	cp /www/index.html /www/index.html.luci.bak
@@ -64,6 +73,8 @@ chmod 0755 \
 	/usr/libexec/kayos/watchdog-ctl.sh \
 	/usr/libexec/kayos/traffic-ctl.sh \
 	/usr/libexec/kayos/self-update.sh \
+	/usr/libexec/kayos/guest-ctl.sh \
+	/usr/libexec/kayos/pause-ctl.sh \
 	/etc/init.d/kayos-vpn \
 	/etc/init.d/kayos-singbox \
 	/etc/hotplug.d/iface/95-kayos-bypass
@@ -73,17 +84,22 @@ chmod 0700 /etc/kayos /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard 
 
 # Cache-bust style.css and app.js in /www/index.html so browsers immediately load updates
 VER="$(date +%s)"
-sed -i "s|/kayos/style\.css[^\"]*|/kayos/style.css?v=${VER}|g; s|/kayos/app\.js[^\"]*|/kayos/app.js?v=${VER}|g" /www/index.html
+sed -i "s|/kayos/style\.css[^\"]*|/kayos/style.css?v=${VER}|g; s|/kayos/\([a-z0-9-]*\)\.js[^\"]*|/kayos/\1.js?v=${VER}|g" /www/index.html
+# Imported modules need the same version stamp, or browsers keep the old copies
+for js in /www/kayos/*.js; do
+	sed -i "s|\./\([a-z0-9-]*\)\.js\(?v=[0-9]*\)\{0,1\}|./\1.js?v=${VER}|g" "$js"
+done
 
 # Save installed version stamp
-COMMIT_SHA="$(fetch_file "https://api.github.com/repos/${REPO}/commits/main" - 2>/dev/null | awk -F'"' '/"sha":/{print substr($4,1,7); exit}' || echo 'main')"
-printf '{"version":"1.4.0","commit":"%s","updated_at":%s}\n' "${COMMIT_SHA:-main}" "$VER" > /etc/kayos/version.json
+COMMIT_SHA="${KAYOS_BUILD:-}"
+[ -n "$COMMIT_SHA" ] || COMMIT_SHA="$(fetch_file "https://api.github.com/repos/${REPO}/commits/main" - 2>/dev/null | awk -F'"' '/"sha":/{print substr($4,1,7); exit}' || echo 'main')"
+printf '{"version":"%s","commit":"%s","updated_at":%s}\n' "$KAYOS_VERSION" "${COMMIT_SHA:-main}" "$VER" > /etc/kayos/version.json
 chmod 0600 /etc/kayos/version.json
 
 touch /etc/crontabs/root
-if ! grep -q '/usr/libexec/kayos/timer-tick.sh' /etc/crontabs/root 2>/dev/null; then
-	echo '* * * * * /usr/libexec/kayos/timer-tick.sh' >> /etc/crontabs/root
-fi
+# Always rewrite the line: older deploys could leave a broken one behind
+sed -i "\|/usr/libexec/kayos/timer-tick.sh|d" /etc/crontabs/root
+echo "* * * * * /usr/libexec/kayos/timer-tick.sh" >> /etc/crontabs/root
 /etc/init.d/cron enable >/dev/null 2>&1 || true
 /etc/init.d/cron restart >/dev/null 2>&1 || true
 
@@ -113,6 +129,8 @@ uci commit luci
 
 /usr/libexec/kayos/led-ctl.sh apply >/dev/null 2>&1 || true
 /usr/libexec/kayos/traffic-ctl.sh sync >/dev/null 2>&1 || true
+/usr/libexec/kayos/guest-ctl.sh migrate >/dev/null 2>&1 || true
+/usr/libexec/kayos/openvpn-ctl.sh sync-killswitch >/dev/null 2>&1 || true
 /etc/init.d/rpcd restart
 /etc/init.d/uhttpd restart
 
@@ -122,5 +140,5 @@ if [ -d /sys/class/net/tun0 ] || ip link show dev kayos_wg 2>/dev/null | grep -q
 fi
 
 echo ""
-echo "KayOS v1.4.0 installed successfully!"
+echo "KayOS v${KAYOS_VERSION} installed successfully!"
 echo "Open: http://kayos.local  or  http://${LAN_IP}/"

@@ -56,35 +56,62 @@ ensure_fw() {
 		changed=1
 	fi
 
+	if [ "$(uci -q get firewall.kayos_guest_zone)" = "zone" ] && [ "$(uci -q get firewall.kayos_guest_to_vpn)" != "forwarding" ]; then
+		uci set firewall.kayos_guest_to_vpn='forwarding'
+		uci set firewall.kayos_guest_to_vpn.src='kayos_guest'
+		uci set firewall.kayos_guest_to_vpn.dest='kayos_vpn'
+		changed=1
+	fi
+
 	if [ "$changed" = "1" ]; then
 		uci commit firewall
 		/etc/init.d/firewall reload >/dev/null 2>&1 || true
 	fi
 }
 
+# True when any engine (OpenVPN / Sing-box / WireGuard) is switched on by the user
+any_vpn_enabled() {
+	[ "$ENABLED" = "1" ] && return 0
+	grep -q '^SB_ENABLED=1' "$CONF_DIR/singbox.conf" 2>/dev/null && return 0
+	[ "$(uci -q get network.kayos_wg)" = "interface" ] || return 1
+	[ "$(uci -q get network.kayos_wg.disabled || true)" != "1" ]
+}
+
+# Block (1) or allow (0) every direct home/guest -> WAN forwarding
 apply_killswitch() {
 	block="$1"
 	idx=0
-	found=""
+	changed=0
 	while uci -q get "firewall.@forwarding[$idx]" >/dev/null 2>&1; do
-		src="$(uci -q get "firewall.@forwarding[$idx].src" || true)"
-		dest="$(uci -q get "firewall.@forwarding[$idx].dest" || true)"
-		if [ "$src" = "lan" ] && [ "$dest" = "wan" ]; then
-			found="firewall.@forwarding[$idx]"
-			break
-		fi
+		sec="firewall.@forwarding[$idx]"
 		idx=$((idx + 1))
+		src="$(uci -q get "${sec}.src" || true)"
+		dest="$(uci -q get "${sec}.dest" || true)"
+		[ "$dest" = "wan" ] || continue
+		case "$src" in lan|kayos_guest) ;; *) continue ;; esac
+		cur="$(uci -q get "${sec}.enabled" || true)"
+		if [ "$block" = "1" ] && [ "$cur" != "0" ]; then
+			uci set "${sec}.enabled=0"
+			changed=1
+		elif [ "$block" != "1" ] && [ -n "$cur" ]; then
+			uci -q delete "${sec}.enabled" || true
+			changed=1
+		fi
 	done
 
-	[ -n "$found" ] || return 0
-
-	if [ "$block" = "1" ]; then
-		uci set "${found}.enabled=0"
-	else
-		uci -q delete "${found}.enabled" || true
-	fi
+	[ "$changed" = "1" ] || return 0
 	uci commit firewall
 	/etc/init.d/firewall reload >/dev/null 2>&1 || true
+}
+
+# Kill Switch covers all three engines. While switching profiles
+# (KAYOS_SWITCHING=1) an active block is kept so nothing leaks in between.
+sync_killswitch() {
+	if [ "$KILL_SWITCH" = "1" ] && any_vpn_enabled; then
+		apply_killswitch 1
+	elif [ "${KAYOS_SWITCHING:-0}" != "1" ]; then
+		apply_killswitch 0
+	fi
 }
 
 cmd="${1:-}"
@@ -106,12 +133,11 @@ case "$cmd" in
 		ACTIVE_ID="$id"
 		save_conf
 		ensure_fw
-		if [ "$KILL_SWITCH" = "1" ]; then
-			apply_killswitch 1
-		else
-			apply_killswitch 0
-		fi
+		sync_killswitch
 		# Stop other VPN engines first for clean mutual exclusion
+		if [ -f "$CONF_DIR/singbox.conf" ]; then
+			sed -i 's/^SB_ENABLED=.*/SB_ENABLED=0/' "$CONF_DIR/singbox.conf" 2>/dev/null || true
+		fi
 		[ -x /etc/init.d/kayos-singbox ] && /etc/init.d/kayos-singbox stop >/dev/null 2>&1 || true
 		if [ "$(uci -q get network.kayos_wg)" = "interface" ]; then
 			uci set network.kayos_wg.disabled='1'
@@ -142,7 +168,7 @@ case "$cmd" in
 		save_conf
 		/etc/init.d/kayos-vpn stop >/dev/null 2>&1 || true
 		[ -x /usr/libexec/kayos/vpn-dns.sh ] && /usr/libexec/kayos/vpn-dns.sh disable >/dev/null 2>&1 || true
-		apply_killswitch 0
+		sync_killswitch
 		[ -x /usr/libexec/kayos/bypass-ctl.sh ] && /usr/libexec/kayos/bypass-ctl.sh refresh-route >/dev/null 2>&1 || true
 		[ -x /usr/libexec/kayos/led-ctl.sh ] && /usr/libexec/kayos/led-ctl.sh apply >/dev/null 2>&1 || true
 		;;
@@ -152,14 +178,14 @@ case "$cmd" in
 		load_conf
 		KILL_SWITCH="$ks"
 		save_conf
-		if [ "$ENABLED" = "1" ] && [ "$KILL_SWITCH" = "1" ]; then
-			apply_killswitch 1
-		else
-			apply_killswitch 0
-		fi
+		sync_killswitch
+		;;
+	sync-killswitch)
+		load_conf
+		sync_killswitch
 		;;
 	*)
-		echo "usage: $0 {ensure-fw|connect <id>|disconnect|set-killswitch <0|1>}" >&2
+		echo "usage: $0 {ensure-fw|connect <id>|disconnect|set-killswitch <0|1>|sync-killswitch}" >&2
 		exit 1
 		;;
 esac

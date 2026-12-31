@@ -167,7 +167,7 @@ export async function demoProbe() {
   await delay(60);
   return {
     brand: 'KayOS',
-    version: '1.3.0',
+    version: '1.4.0',
     hostname: demo.hostname,
     model: 'Google WiFi (Gale) • Live Demo',
     release: '25.12.7',
@@ -359,9 +359,14 @@ export async function demoCall(method, params = {}, role = 'admin') {
     if (params.ssid) demo.wifi.home.ssid = params.ssid;
     if (params.password !== undefined) demo.wifi.home.password = params.password;
     if (params.encryption) demo.wifi.home.encryption = params.encryption;
-    demo.wifi.guest.enabled = !!params.guest_enabled;
-    if (params.guest_ssid) demo.wifi.guest.ssid = params.guest_ssid;
-    if (params.guest_password !== undefined) demo.wifi.guest.password = params.guest_password;
+    return { ok: true };
+  }
+  if (method === 'guestSave') {
+    const gp = params.password || '';
+    if (gp.length > 0 && gp.length < 8) {
+      return { ok: false, error: 'Guest password must be at least 8 characters (or empty for an open network)' };
+    }
+    demo.wifi.guest = { enabled: !!params.enabled, ssid: params.ssid || 'KayOS-Guest', password: gp };
     return { ok: true };
   }
 
@@ -426,7 +431,7 @@ export async function demoCall(method, params = {}, role = 'admin') {
   }
   if (method === 'systemBackupRestore') return { ok: true };
   if (method === 'systemCheckUpdate') {
-    return { ok: true, local_version: '1.4.0', local_commit: 'v1.4.0', remote_commit: 'v1.4.0', remote_msg: 'KayOS v1.4.0 — Latest Release', update_available: false };
+    return { ok: true, local_version: '1.4.0', remote_version: '1.4.0', remote_msg: 'v1.4.0', update_available: false };
   }
   if (method === 'systemDoUpdate') return { ok: true };
 

@@ -4,6 +4,12 @@ set -eu
 
 CONF="/etc/kayos/dns.json"
 
+# While a tunnel is up, vpn-dns.sh owns the resolver. Changing it here would leak
+# DNS outside the VPN, so the saved profile waits until the VPN disconnects.
+vpn_owns_dns() {
+	[ -f /tmp/kayos-vpn-dns.active ] || [ -d /sys/class/net/tun0 ] || [ -d /sys/class/net/kayos_wg ]
+}
+
 apply_dns() {
 	profile="auto"
 	custom=""
@@ -19,7 +25,7 @@ try {
 import { readfile } from "fs";
 try {
 	const j = json(readfile("/etc/kayos/dns.json") || "{}");
-	print((j && j.custom) || "");
+	print(join(" ", (j && j.servers) || []));
 } catch (e) { print(""); }
 ' 2>/dev/null || true)"
 	fi
@@ -56,6 +62,7 @@ try {
 }
 
 case "${1:-apply}" in
-	apply) apply_dns ;;
-	*) echo "usage: $0 {apply}" >&2; exit 1 ;;
+	apply) vpn_owns_dns || apply_dns ;;
+	restore) apply_dns ;;
+	*) echo "usage: $0 {apply|restore}" >&2; exit 1 ;;
 esac

@@ -18,8 +18,14 @@ jobs:
       - name: Build KayOS release archive
         run: |
           TAG="${GITHUB_REF_NAME}"
+          # Routers compare this number, so a mismatched tag would break self-update
+          VERSION="$(sed -n "s/^const KAYOS_VERSION = '\([0-9.]*\)';.*/\1/p" rootfs/usr/share/rpcd/ucode/kayos)"
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "Tag $TAG does not match KAYOS_VERSION $VERSION"
+            exit 1
+          fi
           mkdir -p dist
-          tar -czf "dist/kayos-${TAG}.tar.gz" \
+          tar --owner=0 --group=0 -czf "dist/kayos-${TAG}.tar.gz" \
             --exclude='.git' \
             --exclude='.github' \
             --exclude='dist' \

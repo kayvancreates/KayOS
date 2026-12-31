@@ -19,13 +19,17 @@
   --radius-xl: 24px;
   --radius-lg: 18px;
   --radius-md: 14px;
+  --radius-sm: 10px;
+  --gap: 16px;
+  --accent-glow: rgba(0, 122, 255, 0.30);
+  --accent-hover: #006be0;
   --radius-pill: 999px;
 }
 
-html[data-accent="purple"] { --blue: #AF52DE; --blue-soft: rgba(175, 82, 222, 0.18); }
-html[data-accent="green"]  { --blue: #34C759; --blue-soft: rgba(52, 199, 89, 0.18); }
-html[data-accent="orange"] { --blue: #FF9500; --blue-soft: rgba(255, 149, 0, 0.18); }
-html[data-accent="rose"]   { --blue: #FF2D55; --blue-soft: rgba(255, 45, 85, 0.18); }
+html[data-accent="purple"] { --blue: #AF52DE; --blue-soft: rgba(175, 82, 222, 0.18); --accent-glow: rgba(175, 82, 222, 0.30); --accent-hover: #9a3fca; }
+html[data-accent="green"]  { --blue: #34C759; --blue-soft: rgba(52, 199, 89, 0.18); --accent-glow: rgba(52, 199, 89, 0.30); --accent-hover: #28a745; }
+html[data-accent="orange"] { --blue: #FF9500; --blue-soft: rgba(255, 149, 0, 0.18); --accent-glow: rgba(255, 149, 0, 0.30); --accent-hover: #e08300; }
+html[data-accent="rose"]   { --blue: #FF2D55; --blue-soft: rgba(255, 45, 85, 0.18); --accent-glow: rgba(255, 45, 85, 0.30); --accent-hover: #e01f45; }
 
 .accent-swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
 .accent-swatch {
@@ -37,7 +41,7 @@ html[data-accent="rose"]   { --blue: #FF2D55; --blue-soft: rgba(255, 45, 85, 0.1
 .accent-swatch.active { border-color: #fff; box-shadow: 0 0 0 3px var(--blue-soft), 0 6px 16px rgba(0,0,0,0.3); transform: scale(1.08); }
 html[data-theme="light"] .accent-swatch.active { border-color: #1d1d1f; }
 
-.pill-group { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .pill-toggle {
   display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px;
   border-radius: var(--radius-pill); border: 1px solid var(--border);
@@ -94,7 +98,8 @@ body {
   min-height: 100dvh;
   min-height: -webkit-fill-available;
   position: relative;
-  background-color: var(--bg-solid);
+  /* html paints the solid color; an opaque body would hide the gradient below */
+  background: transparent;
   overscroll-behavior-y: none;
   color: var(--text);
   font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "SF Arabic", "Geeza Pro", "Segoe UI", system-ui, sans-serif;
@@ -137,14 +142,13 @@ button, input, select, textarea {
   padding: calc(env(safe-area-inset-top, 0px) + 16px) 16px 64px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--gap);
 }
 
 /* Glass Surfaces */
 .glass {
+  /* No backdrop blur here: the page behind is a smooth gradient, so it costs GPU time for nothing */
   background: var(--glass);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow);
@@ -152,8 +156,6 @@ button, input, select, textarea {
 
 .glass-sm {
   background: var(--glass);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
@@ -239,7 +241,7 @@ button, input, select, textarea {
   background: var(--blue);
   color: #fff;
   opacity: 1;
-  box-shadow: 0 4px 12px rgba(0, 122, 255, 0.32);
+  box-shadow: 0 4px 12px var(--accent-glow);
 }
 
 .btn {
@@ -288,9 +290,9 @@ button, input, select, textarea {
   background: var(--blue);
   border-color: transparent;
   color: #fff;
-  box-shadow: 0 6px 18px rgba(0, 122, 255, 0.30);
+  box-shadow: 0 6px 18px var(--accent-glow);
 }
-.btn-primary:hover { background: #006be0; }
+.btn-primary:hover { background: var(--accent-hover); }
 
 .btn-success {
   background: var(--green);
@@ -335,7 +337,7 @@ button, input, select, textarea {
 .nav-item.active {
   background: var(--blue);
   color: #fff;
-  box-shadow: 0 6px 18px rgba(0, 122, 255, 0.32);
+  box-shadow: 0 6px 18px var(--accent-glow);
 }
 
 /* Status Badges */
@@ -371,7 +373,7 @@ button, input, select, textarea {
 .grid-4 {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--gap);
 }
 .grid-2 {
   display: grid;
@@ -381,7 +383,7 @@ button, input, select, textarea {
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--gap);
 }
 
 @media (max-width: 900px) {
@@ -455,7 +457,7 @@ button, input, select, textarea {
 .tile-title { font-size: 15px; font-weight: 600; }
 .tile-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
-/* Apple iOS Switch (RTL-aware, spring animation + pending & rollback feedback) */
+/* Switch (RTL-aware, spring animation + pending & rollback feedback) */
 .ios-switch {
   position: relative;
   width: 50px;
@@ -539,6 +541,9 @@ button, input, select, textarea {
   justify-content: space-between;
   gap: 10px;
 }
+/* A card's on/off switch always sits in the top corner, whatever the title length */
+.card-head:has(> input[type="checkbox"], > .ios-switch) { flex-wrap: nowrap; align-items: flex-start; }
+.card-head:has(> input[type="checkbox"], > .ios-switch) > :first-child { min-width: 0; }
 .card-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
 .card-sub { font-size: 12px; color: var(--muted); }
 
@@ -981,7 +986,7 @@ button, input, select, textarea {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
 }
 
-/* Clickable iPhone Control Center Icon Button (hover on icon only, not outer card) */
+/* Clickable tile icon (hover on icon only, not outer card) */
 .tile-icon-btn {
   border: 0;
   padding: 0;
@@ -1057,7 +1062,7 @@ button, input, select, textarea {
 }
 
 /* =========================================================
-   Apple Daily Hub: Edit Mode, Jiggle, Bento Widgets & Gallery
+   Daily Hub: Edit Mode, Jiggle, Bento Widgets & Gallery
    ========================================================= */
 .edit-bar {
   display: flex;
@@ -1068,7 +1073,7 @@ button, input, select, textarea {
   padding: 12px 16px;
   border-radius: var(--radius-lg);
   background: var(--blue-soft);
-  border: 1px solid rgba(0, 122, 255, 0.35);
+  border: 1px solid var(--accent-glow);
 }
 
 .editable-item {
@@ -1108,7 +1113,7 @@ button, input, select, textarea {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 2px solid var(--bg-1);
+  border: 2px solid var(--bg-solid);
   background: var(--red);
   color: #fff;
   font-size: 16px;
@@ -1152,17 +1157,16 @@ button, input, select, textarea {
 }
 .edit-move-btn:hover { background: var(--blue-soft); color: var(--blue); }
 
-/* Apple Bento Widget Grid */
+/* Bento Widget Grid */
 .widget-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--gap);
 }
 .widget-card {
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   gap: 12px;
   min-height: 158px;
 }
@@ -1269,18 +1273,27 @@ button, input, select, textarea {
 
 /* Quick VPN Switcher Widget */
 .vpn-chip-list {
-  display: flex;
-  flex-wrap: wrap;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(44px, 1fr);
   gap: 8px;
 }
+.vpn-chip-list.is-short { grid-template-columns: minmax(0, 1fr); }
+.vpn-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vpn-chip-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; flex-shrink: 0; }
+.vpn-chip-dot.is-pending { opacity: 0.45; }
+.vpn-chip-state { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; font-size: 11px; opacity: 0.85; white-space: nowrap; }
 .vpn-quick-chip {
   border: 1px solid var(--border);
   background: var(--input-bg);
   color: var(--text);
-  padding: 8px 12px;
+  padding: 8px 14px;
   border-radius: var(--radius-md);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
+  text-align: start;
+  max-height: 72px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -1292,7 +1305,7 @@ button, input, select, textarea {
   background: var(--blue);
   border-color: var(--blue);
   color: #fff;
-  box-shadow: 0 6px 16px rgba(0, 122, 255, 0.30);
+  box-shadow: 0 6px 16px var(--accent-glow);
 }
 .vpn-eng-tag {
   font-size: 10px;
@@ -1350,6 +1363,181 @@ button, input, select, textarea {
   gap: 10px;
 }
 .gallery-item.is-added {
-  border-color: rgba(0, 122, 255, 0.35);
+  border-color: var(--accent-glow);
   background: var(--blue-soft);
+}
+
+/* =========================================================
+   Layout helpers
+   ========================================================= */
+.home-stack, .stack { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.grid-top { align-items: start; }
+.grid-top > .card { align-self: stretch; }
+
+.brand-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  box-shadow: 0 8px 22px var(--accent-glow);
+  flex-shrink: 0;
+}
+.brand-text { min-width: 0; }
+
+.title-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--blue-soft);
+  color: var(--blue);
+  flex-shrink: 0;
+}
+.title-icon svg { width: 16px; height: 16px; }
+
+/* Segmented control that fills its row */
+.pill-group-fill { display: flex; width: 100%; }
+.pill-group-fill .pill-btn { flex: 1; }
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.pill-btn svg, .btn-sm svg { width: 14px; height: 14px; flex-shrink: 0; }
+.pill-btn.active.is-red { background: var(--red); box-shadow: none; }
+
+.btn-sm { padding: 5px 11px; font-size: 12px; }
+.btn-lg { width: 100%; padding: 12px; font-size: 14px; }
+.icon-circle-btn.is-danger { background: var(--red-soft); border-color: transparent; color: var(--red); }
+.icon-circle-btn.is-danger svg { width: 16px; height: 16px; }
+.ghost-btn {
+  border: 0;
+  padding: 4px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  cursor: pointer;
+}
+.ghost-btn svg { width: 14px; height: 14px; }
+.ghost-btn:hover { background: var(--glass-hover); color: var(--text); }
+
+/* Checkboxes are drawn as the same switch used on the Home tiles */
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 50px;
+  height: 30px;
+  margin: 0;
+  border-radius: var(--radius-pill);
+  background: var(--switch-off);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.28s ease;
+}
+input[type="checkbox"]::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  inset-inline-start: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  transition: transform 0.30s cubic-bezier(0.32, 1.28, 0.54, 1);
+}
+input[type="checkbox"]:checked { background: var(--green); }
+input[type="checkbox"]:checked::before { transform: translateX(20px); }
+[dir="rtl"] input[type="checkbox"]:checked::before { transform: translateX(-20px); }
+
+.switch-row, .field label.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* Password with a show/hide eye */
+.pass-field { position: relative; min-width: 0; }
+.pass-field .input { padding-inline-end: 46px; }
+.eye-btn {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: 4px;
+  width: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.eye-btn:hover, .eye-btn[aria-pressed="true"] { color: var(--blue); }
+
+.spark-svg { color: var(--blue); }
+
+/* Values stay left-to-right but line up with their right-to-left labels */
+[dir="rtl"] .rate-val, [dir="rtl"] .brand-sub { text-align: right; }
+.clock-time { align-self: flex-start; }
+.widget-card > :last-child { margin-top: auto; }
+.widget-card.widget-wide { min-height: 0; }
+.widget-card > .rate-grid { flex: 1; }
+.rate-box { justify-content: center; }
+.btn { white-space: nowrap; }
+
+/* Login */
+.login-card { max-width: 400px; gap: 20px; }
+.login-head { display: flex; align-items: center; gap: 12px; }
+.login-head .brand-text { flex: 1; }
+.login-card .pill-group-fill .pill-btn { padding: 9px 12px; font-size: 13px; }
+.login-lang { align-self: center; }
+
+/* Devices */
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.device-row:last-child { border-bottom: 0; }
+.device-info { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.device-info .tile-icon { flex-shrink: 0; }
+.device-text { min-width: 0; }
+.device-mac { font-size: 11px; opacity: 0.8; }
+.device-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.device-actions .pill-group { width: auto; }
+.device-tools { display: flex; gap: 6px; }
+[dir="rtl"] .device-text .card-sub { text-align: right; }
+
+@media (max-width: 960px) {
+  .device-row { flex-direction: column; align-items: stretch; }
+  .device-actions { flex-wrap: wrap; }
+  .device-actions .pill-group { flex: 1 1 260px; }
+  .device-tools { flex: 1 1 260px; }
+  .device-tools .btn { flex: 1; padding: 8px 6px; }
+}
+@media (max-width: 640px) {
+  .card { padding: 18px 16px; }
+  .vpn-chip-list { grid-template-columns: minmax(0, 1fr); }
+}
+
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.input:focus-visible, .select:focus-visible, .textarea:focus-visible { outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }

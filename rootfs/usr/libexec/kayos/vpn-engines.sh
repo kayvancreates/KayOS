@@ -11,6 +11,17 @@ SB_CONF="/etc/kayos/singbox.conf"
 
 mkdir -p "$WG_DIR" "$SB_DIR"
 
+sync_killswitch() {
+	[ -x "$OVPN_CTL" ] && "$OVPN_CTL" sync-killswitch >/dev/null 2>&1 || true
+}
+
+# Keep an active Kill Switch block in place while moving between profiles,
+# and always settle on the correct state, even if connecting fails half-way.
+begin_switch() {
+	export KAYOS_SWITCHING=1
+	trap 'unset KAYOS_SWITCHING; sync_killswitch' EXIT
+}
+
 stop_all() {
 	# Stop OpenVPN
 	[ -x "$OVPN_CTL" ] && "$OVPN_CTL" disconnect >/dev/null 2>&1 || true
@@ -44,6 +55,7 @@ cmd="${1:-}"
 case "$cmd" in
 	stop-all)
 		stop_all
+		sync_killswitch
 		[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route >/dev/null 2>&1 || true
 		[ -x "$LED_CTL" ] && "$LED_CTL" apply >/dev/null 2>&1 || true
 		;;
@@ -52,6 +64,7 @@ case "$cmd" in
 		case "$id" in ""|*[!a-z0-9_-]*) echo "invalid id" >&2; exit 1 ;; esac
 		json_file="$WG_DIR/${id}.json"
 		[ -f "$json_file" ] || { echo "wg profile not found" >&2; exit 1; }
+		begin_switch
 		stop_all
 		ensure_vpn_fw_net "kayos_wg"
 
@@ -80,6 +93,7 @@ uci.commit('network');
 "
 		printf "WG_ACTIVE_ID='%s'\n" "$id" > /etc/kayos/wg.conf
 		chmod 600 /etc/kayos/wg.conf
+		sync_killswitch
 		/etc/init.d/network reload >/dev/null 2>&1 || true
 		ifup kayos_wg >/dev/null 2>&1 || true
 		(
@@ -103,6 +117,7 @@ uci.commit('network');
 			uci commit network
 			ifdown kayos_wg >/dev/null 2>&1 || true
 		fi
+		sync_killswitch
 		[ -x "$VPN_DNS" ] && "$VPN_DNS" disable >/dev/null 2>&1 || true
 		[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route >/dev/null 2>&1 || true
 		[ -x "$LED_CTL" ] && "$LED_CTL" apply >/dev/null 2>&1 || true
@@ -111,6 +126,7 @@ uci.commit('network');
 		id="${2:-}"
 		case "$id" in ""|*[!a-z0-9_-]*) echo "invalid id" >&2; exit 1 ;; esac
 		[ -f "$SB_DIR/${id}.json" ] || { echo "sing-box profile not found" >&2; exit 1; }
+		begin_switch
 		stop_all
 		[ -x "$OVPN_CTL" ] && "$OVPN_CTL" ensure-fw >/dev/null 2>&1 || true
 		cat > "$SB_CONF" <<EOF
@@ -118,6 +134,7 @@ SB_ENABLED=1
 SB_ACTIVE_ID='${id}'
 EOF
 		chmod 600 "$SB_CONF"
+		sync_killswitch
 		/etc/init.d/kayos-singbox enable >/dev/null 2>&1 || true
 		/etc/init.d/kayos-singbox restart >/dev/null 2>&1 || true
 		(
@@ -141,6 +158,7 @@ SB_ENABLED=0
 SB_ACTIVE_ID=''
 EOF
 		chmod 600 "$SB_CONF"
+		sync_killswitch
 		/etc/init.d/kayos-singbox stop >/dev/null 2>&1 || true
 		[ -x "$VPN_DNS" ] && "$VPN_DNS" disable >/dev/null 2>&1 || true
 		[ -x "$BYPASS_CTL" ] && "$BYPASS_CTL" refresh-route >/dev/null 2>&1 || true

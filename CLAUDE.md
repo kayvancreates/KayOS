@@ -27,6 +27,8 @@
   - `timer-tick.sh` — Cron minute-tick enforcing one-shot pause timers and recurring daily/weekly device & LED night schedules (`/etc/kayos/schedules.json`).
   - `traffic-ctl.sh` — Per-device daily RX/TX accounting via `nftables`.
   - `watchdog-ctl.sh` — Toggleable Smart VPN Watchdog & Auto-Failover (OFF by default).
+  - `guest-ctl.sh` — Isolated guest network (own subnet `br-kguest`, own firewall zone, internet only).
+  - `pause-ctl.sh` — Drops all traffic of paused/scheduled devices, including already-open connections.
   - `led-ctl.sh` — RGB / Night Mode router LED controller.
   - `self-update.sh` — GitHub 1-click self-updater preserving `/etc/kayos/*`.
 - **Frontend SPA (`rootfs/www/`):**

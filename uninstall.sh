@@ -22,6 +22,7 @@ echo "Uninstalling KayOS and restoring stock OpenWrt LuCI..."
 # 2. Clean nftables tables and policy routing
 nft delete table inet kayos_bypass 2>/dev/null || true
 nft delete table inet kayos_traffic 2>/dev/null || true
+nft delete table inet kayos_pause 2>/dev/null || true
 ip rule del fwmark 0x2a lookup 200 prio 100 2>/dev/null || true
 ip route flush table 200 2>/dev/null || true
 
@@ -36,12 +37,24 @@ while uci -q get "firewall.@forwarding[$idx]" >/dev/null 2>&1; do
 	idx=$((idx + 1))
 done
 uci -q delete firewall.kayos_bypass_allow || true
+for sec in kayos_bypass_allow_guest kayos_guest_zone kayos_guest_wan kayos_guest_to_vpn kayos_guest_dhcp kayos_guest_dns kayos_guest_private; do
+	uci -q delete "firewall.${sec}" || true
+done
+# The guest Wi-Fi depends on the KayOS guest network, so both go together
+if [ "$(uci -q get wireless.kayos_guest || true)" = "wifi-iface" ]; then
+	uci -q delete wireless.kayos_guest || true
+	uci commit wireless
+fi
+uci -q delete network.kayos_guest || true
+uci -q delete network.kayos_guest_dev || true
+uci commit network
 uci -q delete firewall.kayos_lan_to_vpn || true
 uci -q delete firewall.kayos_vpn_zone || true
 for sec in $(uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(kayos_\(pause\|sched\)_[a-z0-9]*\)=rule$/\1/p'); do
 	uci -q delete "firewall.${sec}" || true
 done
 uci commit firewall
+/etc/init.d/network reload >/dev/null 2>&1 || true
 /etc/init.d/firewall reload >/dev/null 2>&1 || true
 
 # 4. Restore stock LuCI /www/index.html and default Bootstrap theme
@@ -74,8 +87,9 @@ uci -q delete dhcp.kayos_dom_bare || true
 uci -q delete dhcp.kayos_dom_lan || true
 uci -q delete dhcp.kayos_dom_os || true
 uci -q delete dhcp.kayos_dom_my || true
+uci -q delete dhcp.kayos_guest || true
 uci commit dhcp
-rm -f /tmp/dnsmasq.d/kayos-bypass-domains.conf
+rm -f /tmp/dnsmasq*.d/kayos-bypass-domains.conf
 
 if [ -f /etc/crontabs/root ]; then
 	grep -v '/usr/libexec/kayos/timer-tick.sh' /etc/crontabs/root > /tmp/kayos-cron.tmp 2>/dev/null || true

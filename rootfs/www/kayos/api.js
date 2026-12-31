@@ -46,8 +46,19 @@ export function clearSession() {
   sessionStorage.removeItem(ROLE_KEY);
 }
 
-async function ubusRaw(sid, object, method, params = {}) {
+async function ubusRaw(sid, object, method, params = {}, timeoutMs = 0) {
+  const ctrl = timeoutMs ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+  try {
+    return await ubusSend(sid, object, method, params, ctrl?.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function ubusSend(sid, object, method, params, signal) {
   const res = await fetch(UBUS_URL, {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -102,7 +113,8 @@ export async function login(password = '', username = 'root') {
   return res;
 }
 
-export async function call(method, params = {}) {
+// timeoutMs suits quick reads; leave it out for work that may take minutes
+export async function call(method, params = {}, timeoutMs = 0) {
   if (isDemoMode()) return (await getDemo()).demoCall(method, params, currentRole);
-  return ubusRaw(sessionId, 'kayos', method, params);
+  return ubusRaw(sessionId, 'kayos', method, params, timeoutMs);
 }

@@ -9,17 +9,27 @@ DIRECT_MACS="$BYPASS_DIR/direct-macs.txt"
 CATEGORIES_FILE="$BYPASS_DIR/categories.txt"
 CUSTOM_FILE="$BYPASS_DIR/custom.txt"
 DEFAULT_URL="https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt"
-DNSMASQ_CONF_DIR="$(uci -q get dhcp.@dnsmasq[0].confdir || echo /tmp/dnsmasq.d)"
+# OpenWrt 24.10+ gives each dnsmasq instance its own directory: /tmp/dnsmasq.<section>.d
+DNSMASQ_CONF_DIR="$(uci -q get dhcp.@dnsmasq[0].confdir || true)"
+DNSMASQ_CONF_DIR="${DNSMASQ_CONF_DIR%%,*}"
+if [ -z "$DNSMASQ_CONF_DIR" ]; then
+	dnsmasq_sec="$(uci -q -X show dhcp.@dnsmasq[0] | sed -n 's/^dhcp\.\([^.=]*\)=dnsmasq$/\1/p' | head -n 1)"
+	DNSMASQ_CONF_DIR="/tmp/dnsmasq${dnsmasq_sec:+.$dnsmasq_sec}.d"
+fi
 DNSMASQ_BYPASS_CONF="${DNSMASQ_CONF_DIR}/kayos-bypass-domains.conf"
 
 has_dnsmasq_nftset() {
 	dnsmasq --version 2>&1 | grep -q ' nftset'
 }
 
+clean_host() {
+	echo "$1" | sed 's|^[A-Za-z]*://||; s|[/?#].*$||; s|:[0-9]*$||; s|^\*\.||'
+}
+
 remove_dnsmasq_domains() {
 	if [ -f "$DNSMASQ_BYPASS_CONF" ]; then
 		rm -f "$DNSMASQ_BYPASS_CONF"
-		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 	fi
 }
 
@@ -64,9 +74,26 @@ ensure_fw_allow() {
 	fi
 }
 
+# Same exception for the isolated guest network, only once it exists
+ensure_fw_allow_guest() {
+	[ "$(uci -q get firewall.kayos_guest_zone)" = "zone" ] || return 0
+	[ "$(uci -q get firewall.kayos_bypass_allow_guest)" != "rule" ] || return 0
+	uci set firewall.kayos_bypass_allow_guest='rule'
+	uci set firewall.kayos_bypass_allow_guest.name='KayOS-Bypass-Allow-Guest'
+	uci set firewall.kayos_bypass_allow_guest.family='ipv4'
+	uci set firewall.kayos_bypass_allow_guest.src='kayos_guest'
+	uci set firewall.kayos_bypass_allow_guest.dest='wan'
+	uci set firewall.kayos_bypass_allow_guest.proto='all'
+	uci set firewall.kayos_bypass_allow_guest.mark='0x2a'
+	uci set firewall.kayos_bypass_allow_guest.target='ACCEPT'
+	uci commit firewall
+	/etc/init.d/firewall reload >/dev/null 2>&1 || true
+}
+
 remove_fw_allow() {
 	if [ "$(uci -q get firewall.kayos_bypass_allow)" = "rule" ]; then
 		uci -q delete firewall.kayos_bypass_allow || true
+		uci -q delete firewall.kayos_bypass_allow_guest || true
 		uci commit firewall
 		/etc/init.d/firewall reload >/dev/null 2>&1 || true
 	fi
@@ -112,6 +139,7 @@ apply_rules() {
 		return 0
 	fi
 	ensure_fw_allow
+	ensure_fw_allow_guest
 
 	# Setup policy routing table 200 pointing to the physical (non-VPN) uplink gateway
 	gw=""
@@ -170,11 +198,18 @@ apply_rules() {
 				case "$item" in
 					\#*) continue ;;
 				esac
+				# Accept a pasted web address: https://my.site.ir/page -> my.site.ir
+				if ! echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'; then
+					item="$(clean_host "$item")"
+				fi
 				if echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'; then
 					echo "$item" >> "$tmp_list"
 				elif echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
 					echo "${item}/32" >> "$tmp_list"
 				elif echo "$item" | grep -qE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+					# Also match by name, so subdomains and changing addresses are covered
+					echo "$item" >> "$tmp_cat_doms"
+					has_categories=1
 					nslookup "$item" 2>/dev/null | awk '/^Address [0-9]+: /{print $3}' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$' | sed 's|$|/32|' >> "$tmp_list" || true
 				fi
 			done < "$CUSTOM_FILE"
@@ -217,9 +252,9 @@ apply_rules() {
 		echo "  chain prerouting {"
 		echo "    type filter hook prerouting priority mangle; policy accept;"
 		[ "$has_direct_macs" = "1" ] && echo "    iifname \"br-lan\" ether saddr @bypass_macs meta mark set 0x2a ct mark set 0x2a"
-		[ "$count" -gt 0 ] && echo "    iifname \"br-lan\" ip daddr @bypass_v4 meta mark set 0x2a ct mark set 0x2a"
-		echo "    iifname \"br-lan\" ip daddr @bypass_dyn_v4 meta mark set 0x2a ct mark set 0x2a"
-		echo "    iifname \"br-lan\" ct mark 0x2a meta mark set 0x2a"
+		[ "$count" -gt 0 ] && echo "    iifname { \"br-lan\", \"br-kguest\" } ip daddr @bypass_v4 meta mark set 0x2a ct mark set 0x2a"
+		echo "    iifname { \"br-lan\", \"br-kguest\" } ip daddr @bypass_dyn_v4 meta mark set 0x2a ct mark set 0x2a"
+		echo "    iifname { \"br-lan\", \"br-kguest\" } ct mark 0x2a meta mark set 0x2a"
 		echo "  }"
 		echo "}"
 	} > "$nft_file"
@@ -254,10 +289,17 @@ apply_rules() {
 			' "$tmp_all_doms"
 		} > "$tmp_dns"
 		rm -f "$tmp_all_doms"
-		mv "$tmp_dns" "$DNSMASQ_BYPASS_CONF"
-		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-	elif [ -f "$DNSMASQ_BYPASS_CONF" ]; then
-		rm -f "$DNSMASQ_BYPASS_CONF"
+		# dnsmasq only reads conf-dir files at startup; a reload just clears its cache,
+		# which is enough to refill the nft set when the domain list is unchanged.
+		if cmp -s "$tmp_dns" "$DNSMASQ_BYPASS_CONF"; then
+			rm -f "$tmp_dns"
+			/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+		else
+			mv "$tmp_dns" "$DNSMASQ_BYPASS_CONF"
+			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+		fi
+	else
+		remove_dnsmasq_domains
 	fi
 	rm -f "$tmp_cat_doms"
 }

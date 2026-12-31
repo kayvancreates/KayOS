@@ -30,11 +30,12 @@ const DEVICES_FILE = '/etc/kayos/devices.json';
 const UI_LAYOUT_FILE = '/etc/kayos/ui-layout.json';
 const MEMBER_CONF_FILE = '/etc/kayos/member.json';
 const WATCHDOG_CONF = '/etc/kayos/watchdog.conf';
-const TRAFFIC_FILE = '/etc/kayos/traffic.json';
-const VERSION_FILE = '/etc/kayos/version.json';
+const TRAFFIC_FILE = '/tmp/kayos-traffic.json';
+const TRAFFIC_SAVED = '/etc/kayos/traffic.json';
 const OVPN_CTL = '/usr/libexec/kayos/openvpn-ctl.sh';
 const BYPASS_CTL = '/usr/libexec/kayos/bypass-ctl.sh';
 const DNS_CTL = '/usr/libexec/kayos/dns-ctl.sh';
+const GUEST_CTL = '/usr/libexec/kayos/guest-ctl.sh';
 const LED_CTL = '/usr/libexec/kayos/led-ctl.sh';
 const VPN_ENGINES = '/usr/libexec/kayos/vpn-engines.sh';
 const TRAFFIC_CTL = '/usr/libexec/kayos/traffic-ctl.sh';
@@ -62,6 +63,29 @@ function runCmd(cmd) {
 	return out;
 }
 
+// rpcd keeps this script loaded, so slow answers can be kept between calls
+const memo = {};
+
+// Recomputed only when the file changes (a program update, a new bypass list)
+function cachedByFile(key, path, compute) {
+	const st = stat(path);
+	const stamp = st ? `${st.mtime}:${st.size}` : 'none';
+	const hit = memo[key];
+	if (hit && hit.stamp == stamp) return hit.value;
+	const value = compute();
+	memo[key] = { stamp: stamp, value: value };
+	return value;
+}
+
+function cachedFor(key, seconds, compute) {
+	const now = time();
+	const hit = memo[key];
+	if (hit && now >= hit.at && now - hit.at < seconds) return hit.value;
+	const value = compute();
+	memo[key] = { at: now, value: value };
+	return value;
+}
+
 function readJsonFile(path, fallback) {
 	const raw = readfile(path);
 	if (!raw) return fallback;
@@ -75,6 +99,11 @@ function readJsonFile(path, fallback) {
 function writeJsonFile(path, obj, mode) {
 	writefile(path, sprintf('%.J\n', obj));
 	if (mode) chmod(path, mode);
+}
+
+function reloadFirewall() {
+	runCmd('/etc/init.d/firewall reload >/dev/null 2>&1 &');
+	runCmd('/usr/libexec/kayos/pause-ctl.sh sync >/dev/null 2>&1');
 }
 
 function ensureDirs() {
@@ -136,12 +165,9 @@ function getWgState() {
 				latestHandshake = int(cols[4]);
 				rxBytes = int(cols[5]);
 				txBytes = int(cols[6]);
-				connected = (latestHandshake > 0 && (time() - latestHandshake) < 240) || (rxBytes > 0);
+				// A live tunnel renews its handshake about every 2 minutes
+				connected = (latestHandshake > 0 && (time() - latestHandshake) < 240);
 			}
-		}
-		if (!connected) {
-			const ipOut = runCmd('ip -4 addr show dev kayos_wg 2>/dev/null');
-			if (match(ipOut, /inet[ \t]+[0-9.]+/)) connected = true;
 		}
 	}
 
@@ -177,9 +203,10 @@ function getSbState() {
 	const installed = !!access('/usr/bin/sing-box');
 	let version = '';
 	if (installed) {
-		const v = runCmd('/usr/bin/sing-box version 2>/dev/null');
-		const vm = match(v, /version[ \t]+([0-9.]+)/);
-		if (vm) version = vm[1];
+		version = cachedByFile('sb_version', '/usr/bin/sing-box', () => {
+			const vm = match(runCmd('/usr/bin/sing-box version 2>/dev/null'), /version[ \t]+([0-9.]+)/);
+			return vm ? vm[1] : '';
+		});
 	}
 	let enabled = false, activeId = '';
 	const rawConf = readfile(SB_CONF) || '';
@@ -463,11 +490,13 @@ function parseBypassConf() {
 
 function getBypassState() {
 	const conf = parseBypassConf();
-	const gitRaw = readfile(BYPASS_GIT) || '';
-	let gitCount = 0;
-	for (let line in split(gitRaw, '\n')) {
-		if (match(trim(line), /^([0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/)) gitCount++;
-	}
+	const gitCount = cachedByFile('bypass_ranges', BYPASS_GIT, () => {
+		let n = 0;
+		for (let line in split(readfile(BYPASS_GIT) || '', '\n')) {
+			if (match(trim(line), /^([0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/)) n++;
+		}
+		return n;
+	});
 	const customText = readfile(BYPASS_CUSTOM) || '';
 	const catRaw = trim(readfile(BYPASS_CATEGORIES) || '');
 	const categories = [];
@@ -477,9 +506,9 @@ function getBypassState() {
 			if (ct == 'banking' || ct == 'streaming' || ct == 'gaming') push(categories, ct);
 		}
 	}
-	const domainCount = stat(BYPASS_DOMAINS) ? int(trim(runCmd('wc -l < ' + shellquote(BYPASS_DOMAINS) + ' 2>/dev/null'))) : 0;
-	const hasNftset = (trim(runCmd("dnsmasq --version 2>&1 | grep -q ' nftset' && echo 1 || echo 0")) == '1');
-	const nftCheck = trim(runCmd('nft list table inet kayos_bypass >/dev/null 2>&1 && echo 1 || echo 0'));
+	const domainCount = cachedByFile('bypass_domains', BYPASS_DOMAINS, () => stat(BYPASS_DOMAINS) ? int(trim(runCmd('wc -l < ' + shellquote(BYPASS_DOMAINS) + ' 2>/dev/null'))) : 0);
+	const hasNftset = cachedByFile('dnsmasq_nftset', '/usr/sbin/dnsmasq', () => trim(runCmd("dnsmasq --version 2>&1 | grep -q ' nftset' && echo 1 || echo 0")) == '1');
+	const nftCheck = trim(runCmd('nft -t list table inet kayos_bypass >/dev/null 2>&1 && echo 1 || echo 0'));
 	return {
 		enabled: conf.enabled,
 		url: conf.url || BYPASS_DEFAULT_URL,
@@ -663,9 +692,10 @@ function getVpnStatus() {
 	const installed = !!access('/usr/sbin/openvpn');
 	let version = '';
 	if (installed) {
-		const vout = runCmd('/usr/sbin/openvpn --version 2>/dev/null');
-		const vm = match(vout, /OpenVPN[ \t]+([0-9.]+)/);
-		if (vm) version = vm[1];
+		version = cachedByFile('ovpn_version', '/usr/sbin/openvpn', () => {
+			const vm = match(runCmd('/usr/sbin/openvpn --version 2>/dev/null'), /OpenVPN[ \t]+([0-9.]+)/);
+			return vm ? vm[1] : '';
+		});
 	}
 
 	let pid = readInt('/tmp/kayos-ovpn.pid');
@@ -747,45 +777,103 @@ function slugify(name) {
 	return s;
 }
 
+// Only these OpenVPN options are kept from an uploaded profile. Anything else
+// (scripts, plugins, management sockets, extra config files...) could run
+// commands on the router or read its files, so it is dropped.
+const OVPN_ALLOWED = [
+	'client', 'remote', 'remote-random', 'remote-random-hostname', 'proto', 'port', 'rport', 'lport', 'nobind', 'float',
+	'resolv-retry', 'connect-retry', 'connect-retry-max', 'connect-timeout', 'server-poll-timeout', 'explicit-exit-notify',
+	'cipher', 'data-ciphers', 'data-ciphers-fallback', 'ncp-ciphers', 'ncp-disable', 'auth', 'auth-nocache', 'auth-retry',
+	'tls-client', 'tls-version-min', 'tls-version-max', 'tls-cipher', 'tls-ciphersuites', 'tls-groups', 'tls-timeout', 'ecdh-curve',
+	'hand-window', 'tran-window', 'remote-cert-tls', 'remote-cert-ku', 'remote-cert-eku', 'ns-cert-type', 'verify-x509-name',
+	'peer-fingerprint', 'key-direction', 'comp-lzo', 'comp-noadapt', 'compress', 'allow-compression',
+	'tun-mtu', 'tun-mtu-extra', 'link-mtu', 'mssfix', 'fragment', 'mtu-disc', 'sndbuf', 'rcvbuf', 'txqueuelen', 'fast-io',
+	'keepalive', 'ping', 'ping-restart', 'ping-exit', 'ping-timer-rem', 'inactive', 'reneg-sec', 'reneg-bytes', 'reneg-pkts',
+	'route', 'route-ipv6', 'route-method', 'route-delay', 'route-metric', 'route-gateway', 'route-nopull',
+	'redirect-gateway', 'redirect-private', 'pull', 'pull-filter', 'dhcp-option', 'topology', 'ifconfig', 'ifconfig-ipv6',
+	'block-ipv6', 'block-outside-dns', 'mute', 'mute-replay-warnings', 'replay-window', 'http-proxy-option'
+];
+
+const OVPN_INLINE = [
+	'ca', 'cert', 'key', 'extra-certs', 'tls-auth', 'tls-crypt', 'tls-crypt-v2',
+	'pkcs12', 'secret', 'crl-verify', 'peer-fingerprint', 'auth-user-pass', 'http-proxy-user-pass'
+];
+
+function filterOvpnLine(t) {
+	// OpenVPN stops at 256 characters per line
+	if (length(t) > 250) return null;
+	const m = match(t, /^(--)?([a-z0-9-]+)([ \t]|$)/);
+	if (!m) return null;
+	const opt = m[2];
+	if (index(OVPN_ALLOWED, opt) >= 0) return t;
+
+	// Proxy host and port only: a third argument would name a local file to read
+	const px = match(t, /^(http-proxy|socks-proxy)[ \t]+([A-Za-z0-9.:-]+)[ \t]+([0-9]+)/);
+	if (px) return `${px[1]} ${px[2]} ${px[3]}`;
+
+	// "tls-auth ta.key 1": the key itself comes from the inline block, keep its direction
+	const kd = match(t, /^(tls-auth|secret)[ \t]+[^ \t]+[ \t]+([01])$/);
+	if (kd) return `key-direction ${kd[2]}`;
+	return null;
+}
+
 function sanitizeOvpn(raw, authPath) {
-	const blocked = /^(script-security|up|down|route-up|route-pre-down|ipchange|client-connect|client-disconnect|learn-address|auth-user-pass-verify|daemon|log|log-append|status|writepid|dev|dev-type|auth-user-pass)([ \t]|$)/i;
-	const lines = split(replace(raw || '', /\r\n/g, '\n'), '\n');
+	const lines = split(replace(raw || '', /\r/g, ''), '\n');
 	const out = [];
 	let remote = '';
 	let port = '';
 	let proto = 'udp';
-	let inBlock = false;
+	let block = '';
+	let keepBlock = false;
+	let inConnection = false;
 
 	for (let line in lines) {
 		const t = trim(line);
-		if (match(t, /^<[a-z-]+>$/i)) {
-			inBlock = true;
-			push(out, line);
+
+		if (length(block) > 0) {
+			// Same rule OpenVPN uses to end a block: the line starts with the closing tag
+			const closeTag = `</${block}>`;
+			if (substr(t, 0, length(closeTag)) == closeTag) {
+				if (keepBlock) push(out, closeTag);
+				block = '';
+			} else if (keepBlock && index(t, '<') < 0) {
+				push(out, t);
+			}
 			continue;
 		}
-		if (match(t, /^<\/[a-z-]+>$/i)) {
-			inBlock = false;
-			push(out, line);
+
+		if (!length(t) || substr(t, 0, 1) == '#' || substr(t, 0, 1) == ';') continue;
+
+		if (t == '<connection>' || t == '</connection>') {
+			const opening = (t == '<connection>');
+			if (opening != inConnection) {
+				push(out, t);
+				inConnection = opening;
+			}
 			continue;
 		}
-		if (inBlock) {
-			push(out, line);
+		const bm = match(t, /^<([a-z0-9-]+)>$/);
+		if (bm) {
+			block = bm[1];
+			keepBlock = !inConnection && index(OVPN_INLINE, block) >= 0 && !(block == 'auth-user-pass' && authPath);
+			if (keepBlock) push(out, t);
 			continue;
 		}
-		if (!length(t) || substr(t, 0, 1) == '#' || substr(t, 0, 1) == ';') {
-			continue;
-		}
-		const rm = match(t, /^remote[ \t]+([^ \t]+)([ \t]+([0-9]+))?/i);
+
+		const safe = filterOvpnLine(t);
+		if (!safe) continue;
+
+		const rm = match(safe, /^remote[ \t]+([^ \t]+)([ \t]+([0-9]+))?/);
 		if (rm && !remote) {
 			remote = rm[1];
 			if (rm[3]) port = rm[3];
 		}
-		const pm = match(t, /^proto[ \t]+([^ \t]+)/i);
+		const pm = match(safe, /^proto[ \t]+([^ \t]+)/);
 		if (pm) proto = lc(pm[1]);
-
-		if (match(t, blocked)) continue;
-		push(out, t);
+		push(out, safe);
 	}
+	if (length(block) > 0 && keepBlock) push(out, `</${block}>`);
+	if (inConnection) push(out, '</connection>');
 
 	push(out, 'dev tun0');
 	push(out, 'dev-type tun');
@@ -930,10 +1018,12 @@ function getDevicesList() {
 	const netDevs = lsdir('/sys/class/net') || [];
 	for (let dev in netDevs) {
 		if (!match(dev, /^(phy[0-9]+-ap[0-9]+|wlan[0-9]+)/)) continue;
-		const infoOut = runCmd(`iwinfo ${shellquote(dev)} info 2>/dev/null`);
-		const freqM = match(infoOut, /Channel:[ \t]+[0-9]+[ \t]+\(([0-9.]+)[ \t]+GHz/);
-		const band = (freqM && int(freqM[1]) >= 5) ? '5 GHz' : '2.4 GHz';
-		const assoc = runCmd(`iwinfo ${shellquote(dev)} assoclist 2>/dev/null`);
+		const band = cachedFor(`band_${dev}`, 60, () => {
+			const freqM = match(runCmd(`iwinfo ${shellquote(dev)} info 2>/dev/null`), /Channel:[ \t]+[0-9]+[ \t]+\(([0-9.]+)[ \t]+GHz/);
+			return (freqM && int(freqM[1]) >= 5) ? '5 GHz' : '2.4 GHz';
+		});
+		// Shared by the overview and the device list, which are read together
+		const assoc = cachedFor(`assoc_${dev}`, 2, () => runCmd(`iwinfo ${shellquote(dev)} assoclist 2>/dev/null`));
 		for (let line in split(assoc, '\n')) {
 			const m = match(line, /^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})[ \t]+(-?[0-9]+)[ \t]+dBm/);
 			if (m) {
@@ -955,7 +1045,7 @@ function getDevicesList() {
 		const m = lc(trim(line));
 		if (match(m, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) directMacs[m] = true;
 	}
-	const trafficStore = readJsonFile(TRAFFIC_FILE, { devices: {} });
+	const trafficStore = readJsonFile(TRAFFIC_FILE, null) || readJsonFile(TRAFFIC_SAVED, { devices: {} });
 	const trafficMap = (trafficStore && trafficStore.devices) || {};
 
 	const list = [];
@@ -1004,7 +1094,7 @@ function getDnsState() {
 	const raw = readJsonFile(DNS_CONF_FILE, { profile: 'auto', servers: [] });
 	const prof = (raw && raw.profile) || 'auto';
 	const srvs = (raw && type(raw.servers) == 'array') ? raw.servers : [];
-	const vpnActive = !!stat('/tmp/kayos-vpn-dns.active');
+	const vpnActive = !!(stat('/tmp/kayos-vpn-dns.active') || stat('/sys/class/net/tun0') || stat('/sys/class/net/kayos_wg'));
 	return {
 		profile: prof,
 		servers: srvs,
@@ -1036,6 +1126,18 @@ function getMemberConfig() {
 		allow_wifi_qr: !!raw.allow_wifi_qr,
 		has_password: hasHash
 	};
+}
+
+// Only a higher number counts as an update: 1.10.0 is newer than 1.9.0, 1.3.0 is not newer than 1.4.0
+function isNewerVersion(candidate, installed) {
+	const a = split(candidate, '.');
+	const b = split(installed, '.');
+	for (let i = 0; i < 3; i++) {
+		const x = int(a[i] || 0);
+		const y = int(b[i] || 0);
+		if (x != y) return x > y;
+	}
+	return false;
 }
 
 const methods = {
@@ -1360,10 +1462,7 @@ const methods = {
 			enabled: true,
 			ssid: 'string',
 			password: 'string',
-			encryption: 'string',
-			guest_enabled: false,
-			guest_ssid: 'string',
-			guest_password: 'string'
+			encryption: 'string'
 		},
 		call: function(req) {
 			const ssid = trim(req.args.ssid || 'KayOS-WiFi');
@@ -1375,10 +1474,12 @@ const methods = {
 			}
 
 			const uci = cursor();
-			let primaryRadio = 'radio0';
+			// Turning the home Wi-Fi off must not switch off the radio guests are using
+			const guestOn = (uci.get('wireless', 'kayos_guest') == 'wifi-iface' && uci.get('wireless', 'kayos_guest', 'disabled') != '1');
+			const guestRadio = guestOn ? uci.get('wireless', 'kayos_guest', 'device') : '';
 			uci.foreach('wireless', 'wifi-device', s => {
-				if (s.band == '2g') primaryRadio = s['.name'];
-				uci.set('wireless', s['.name'], 'disabled', req.args.enabled ? '0' : '1');
+				const keepOn = req.args.enabled || s['.name'] == guestRadio;
+				uci.set('wireless', s['.name'], 'disabled', keepOn ? '0' : '1');
 			});
 
 			uci.foreach('wireless', 'wifi-iface', s => {
@@ -1392,26 +1493,52 @@ const methods = {
 				}
 			});
 
-			if (req.args.guest_enabled) {
-				const gssid = trim(req.args.guest_ssid || 'KayOS-Guest');
-				const gpass = req.args.guest_password || '';
-				const genc = length(gpass) >= 8 ? 'psk2' : 'none';
-				uci.set('wireless', 'kayos_guest', 'wifi-iface');
-				uci.set('wireless', 'kayos_guest', 'device', primaryRadio);
-				uci.set('wireless', 'kayos_guest', 'network', 'lan');
-				uci.set('wireless', 'kayos_guest', 'mode', 'ap');
-				uci.set('wireless', 'kayos_guest', 'isolate', '1');
-				uci.set('wireless', 'kayos_guest', 'disabled', '0');
-				uci.set('wireless', 'kayos_guest', 'ssid', gssid);
-				uci.set('wireless', 'kayos_guest', 'encryption', genc);
-				if (genc == 'none') uci.delete('wireless', 'kayos_guest', 'key');
-				else uci.set('wireless', 'kayos_guest', 'key', gpass);
-			} else if (uci.get('wireless', 'kayos_guest')) {
-				uci.set('wireless', 'kayos_guest', 'disabled', '1');
-			}
-
 			uci.commit('wireless');
 			runCmd('(sleep 1; wifi reload) >/dev/null 2>&1 &');
+			return { ok: true, wifi: getWifiSummary() };
+		}
+	},
+
+	guestSave: {
+		args: { enabled: true, ssid: 'string', password: 'string' },
+		call: function(req) {
+			const enabled = !!req.args.enabled;
+			const ssid = trim(req.args.ssid || '') || 'KayOS-Guest';
+			const pass = req.args.password || '';
+			if (length(pass) > 0 && length(pass) < 8) {
+				return { ok: false, error: 'Guest password must be at least 8 characters (or empty for an open network)' };
+			}
+
+			const uci = cursor();
+			let radio = 'radio0';
+			uci.foreach('wireless', 'wifi-device', s => {
+				if (s.band == '2g') radio = s['.name'];
+			});
+
+			uci.set('wireless', 'kayos_guest', 'wifi-iface');
+			uci.set('wireless', 'kayos_guest', 'device', radio);
+			uci.set('wireless', 'kayos_guest', 'network', 'kayos_guest');
+			uci.set('wireless', 'kayos_guest', 'mode', 'ap');
+			uci.set('wireless', 'kayos_guest', 'isolate', '1');
+			uci.set('wireless', 'kayos_guest', 'ssid', ssid);
+			uci.set('wireless', 'kayos_guest', 'disabled', enabled ? '0' : '1');
+			if (length(pass) > 0) {
+				uci.set('wireless', 'kayos_guest', 'encryption', 'psk2');
+				uci.set('wireless', 'kayos_guest', 'key', pass);
+			} else {
+				uci.set('wireless', 'kayos_guest', 'encryption', 'none');
+				uci.delete('wireless', 'kayos_guest', 'key');
+			}
+			// Guests can stay online even while the home Wi-Fi is off
+			if (enabled) uci.set('wireless', radio, 'disabled', '0');
+			uci.commit('wireless');
+
+			if (enabled) {
+				runCmd(`${GUEST_CTL} ensure >/dev/null 2>&1`);
+				runCmd(`(sleep 1; ${GUEST_CTL} reload; wifi reload) >/dev/null 2>&1 &`);
+			} else {
+				runCmd('(sleep 1; wifi reload) >/dev/null 2>&1 &');
+			}
 			return { ok: true, wifi: getWifiSummary() };
 		}
 	},
@@ -1456,7 +1583,7 @@ const methods = {
 					writeJsonFile(TIMERS_FILE, timers, 0o600);
 				}
 			}
-			runCmd('/etc/init.d/firewall reload >/dev/null 2>&1 &');
+			reloadFirewall();
 			return { ok: true };
 		}
 	},
@@ -1500,7 +1627,7 @@ const methods = {
 
 			writeJsonFile(TIMERS_FILE, timers, 0o600);
 			uci.commit('firewall');
-			runCmd('/etc/init.d/firewall reload >/dev/null 2>&1 &');
+			reloadFirewall();
 			return { ok: true, pause_until: untilTs };
 		}
 	},
@@ -2362,7 +2489,7 @@ const methods = {
 			chmod(DIRECT_MACS_FILE, 0o600);
 
 			runCmd(`${BYPASS_CTL} apply >/dev/null 2>&1 || true`);
-			runCmd('/etc/init.d/firewall reload >/dev/null 2>&1 &');
+			reloadFirewall();
 			return { ok: true, mac: mac, mode: mode };
 		}
 	},
@@ -2484,28 +2611,24 @@ const methods = {
 
 	systemCheckUpdate: {
 		call: function() {
-			const ver = readJsonFile(VERSION_FILE, { version: KAYOS_VERSION, commit: '' });
-			const localCommit = trim(ver.commit || '');
-			const raw = runCmd("uclient-fetch -q -T 10 -O - 'https://api.github.com/repos/kayvancreates/KayOS/commits/main' 2>/dev/null || wget -q -T 10 -O - 'https://api.github.com/repos/kayvancreates/KayOS/commits/main' 2>/dev/null || true");
+			const url = 'https://api.github.com/repos/kayvancreates/KayOS/releases/latest';
+			const raw = runCmd(`uclient-fetch -q -T 10 -O - '${url}' 2>/dev/null || wget -q -T 10 -O - '${url}' 2>/dev/null || true`);
 			if (length(raw) < 20) {
-				return { ok: false, error: 'Cannot reach GitHub (check internet)', local_version: KAYOS_VERSION, local_commit: localCommit };
+				return { ok: false, error: 'Cannot reach GitHub (check internet)', local_version: KAYOS_VERSION };
 			}
 			let parsed = null;
 			try { parsed = json(raw); } catch (e) {}
-			if (!parsed || !parsed.sha) {
-				return { ok: false, error: 'Invalid GitHub response', local_version: KAYOS_VERSION, local_commit: localCommit };
+			const tag = (parsed && parsed.tag_name) || '';
+			const vm = match(tag, /^v?([0-9]+\.[0-9]+\.[0-9]+)$/);
+			if (!vm) {
+				return { ok: false, error: 'Invalid GitHub response', local_version: KAYOS_VERSION };
 			}
-			const remoteCommit = substr(parsed.sha, 0, 7);
-			const msgFull = (parsed.commit && parsed.commit.message) || '';
-			const remoteMsg = split(msgFull, '\n')[0] || '';
-			const updateAvailable = (length(localCommit) == 0 || localCommit != remoteCommit);
 			return {
 				ok: true,
-				local_version: ver.version || KAYOS_VERSION,
-				local_commit: localCommit || 'unknown',
-				remote_commit: remoteCommit,
-				remote_msg: remoteMsg,
-				update_available: updateAvailable
+				local_version: KAYOS_VERSION,
+				remote_version: vm[1],
+				remote_msg: parsed.name || '',
+				update_available: isNewerVersion(vm[1], KAYOS_VERSION)
 			};
 		}
 	},
@@ -2609,7 +2732,7 @@ const methods = {
 			if (uci.get('firewall', ruleName)) {
 				uci.delete('firewall', ruleName);
 				uci.commit('firewall');
-				runCmd('/etc/init.d/firewall reload >/dev/null 2>&1 &');
+				reloadFirewall();
 			}
 			return { ok: true, schedules: sched };
 		}
