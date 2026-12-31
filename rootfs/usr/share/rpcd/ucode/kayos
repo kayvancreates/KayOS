@@ -5,7 +5,7 @@ import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { statvfs } from 'luci.core';
 
-const KAYOS_VERSION = '1.2.0';
+const KAYOS_VERSION = '1.3.0';
 const KAYOS_DIR = '/etc/kayos';
 const OVPN_DIR = '/etc/kayos/openvpn';
 const WG_DIR = '/etc/kayos/wireguard';
@@ -20,15 +20,21 @@ const TIMERS_FILE = '/etc/kayos/timers.json';
 const BYPASS_CONF = '/etc/kayos/bypass.conf';
 const BYPASS_GIT = '/etc/kayos/bypass/git-cidrs.txt';
 const BYPASS_DOMAINS = '/etc/kayos/bypass/git-domains.txt';
+const DIRECT_MACS_FILE = '/etc/kayos/bypass/direct-macs.txt';
 const BYPASS_CUSTOM = '/etc/kayos/bypass/custom.txt';
 const BYPASS_DEFAULT_URL = 'https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt';
 const DEVICES_FILE = '/etc/kayos/devices.json';
 const UI_LAYOUT_FILE = '/etc/kayos/ui-layout.json';
 const MEMBER_CONF_FILE = '/etc/kayos/member.json';
+const WATCHDOG_CONF = '/etc/kayos/watchdog.conf';
+const TRAFFIC_FILE = '/etc/kayos/traffic.json';
+const VERSION_FILE = '/etc/kayos/version.json';
 const OVPN_CTL = '/usr/libexec/kayos/openvpn-ctl.sh';
 const BYPASS_CTL = '/usr/libexec/kayos/bypass-ctl.sh';
 const LED_CTL = '/usr/libexec/kayos/led-ctl.sh';
 const VPN_ENGINES = '/usr/libexec/kayos/vpn-engines.sh';
+const TRAFFIC_CTL = '/usr/libexec/kayos/traffic-ctl.sh';
+const SELF_UPDATE_SH = '/usr/libexec/kayos/self-update.sh';
 
 function shellquote(s) {
 	return `'${replace(s ?? '', "'", "'\\''")}'`;
@@ -930,17 +936,55 @@ function getDevicesList() {
 		}
 	}
 
+	const directMacs = {};
+	const directRaw = readfile(DIRECT_MACS_FILE) || '';
+	for (let line in split(directRaw, '\n')) {
+		const m = lc(trim(line));
+		if (match(m, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) directMacs[m] = true;
+	}
+	const trafficStore = readJsonFile(TRAFFIC_FILE, { devices: {} });
+	const trafficMap = (trafficStore && trafficStore.devices) || {};
+
 	const list = [];
 	const nowTs = time();
 	for (let mac, d in byMac) {
 		d.nickname = nicknames[mac] || '';
 		d.display_name = d.nickname || d.hostname || d.ip || mac;
 		d.paused = !!pausedMacs[mac];
+		d.direct_bypass = !!directMacs[mac];
+		d.vpn_mode = d.paused ? 'paused' : (d.direct_bypass ? 'direct' : 'vpn');
+		const tr = trafficMap[mac] || {};
+		d.rx_bytes = int(tr.rx || 0);
+		d.tx_bytes = int(tr.tx || 0);
 		const tm = timers[mac];
 		d.pause_until = (d.paused && tm && tm.until && int(tm.until) > nowTs) ? int(tm.until) : 0;
 		push(list, d);
 	}
 	return list;
+}
+
+function getWatchdogState() {
+	let enabled = false;
+	let autoFailover = true;
+	const raw = readfile(WATCHDOG_CONF) || '';
+	for (let line in split(raw, '\n')) {
+		const m1 = match(line, /^WATCHDOG_ENABLED=([01])/);
+		if (m1) enabled = (m1[1] == '1');
+		const m2 = match(line, /^AUTO_FAILOVER=([01])/);
+		if (m2) autoFailover = (m2[1] == '1');
+	}
+	const fails = readInt('/tmp/kayos-wd-fails');
+	const lastOk = readInt('/tmp/kayos-wd-last-ok');
+	const logRaw = readfile('/tmp/kayos-watchdog.log') || '';
+	const logLines = filter(split(trim(logRaw), '\n'), x => length(x) > 0);
+	const tailLogs = length(logLines) > 8 ? slice(logLines, length(logLines) - 8) : logLines;
+	return {
+		enabled: enabled,
+		auto_failover: autoFailover,
+		fails: fails,
+		last_ok: lastOk,
+		logs: tailLogs
+	};
 }
 
 function getMemberConfig() {
@@ -2215,6 +2259,214 @@ const methods = {
 				return { ok: true };
 			}
 			return { ok: false, error: 'Profile not found' };
+		}
+	},
+
+	deviceSetRoute: {
+		args: { mac: 'string', mode: 'string' },
+		call: function(req) {
+			const mac = lc(trim(req.args.mac || ''));
+			const mode = trim(req.args.mode || 'vpn');
+			if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) {
+				return { ok: false, error: 'Invalid MAC address' };
+			}
+			if (mode != 'vpn' && mode != 'direct' && mode != 'paused') {
+				return { ok: false, error: 'Invalid route mode' };
+			}
+			ensureDirs();
+
+			// 1. Update pause firewall rule
+			const ruleName = 'kayos_pause_' + replace(mac, /:/g, '');
+			const uci = cursor();
+			if (mode == 'paused') {
+				uci.set('firewall', ruleName, 'rule');
+				uci.set('firewall', ruleName, 'name', `KayOS-Pause-${mac}`);
+				uci.set('firewall', ruleName, 'src', 'lan');
+				uci.set('firewall', ruleName, 'dest', '*');
+				uci.set('firewall', ruleName, 'src_mac', mac);
+				uci.set('firewall', ruleName, 'target', 'DROP');
+			} else if (uci.get('firewall', ruleName)) {
+				uci.delete('firewall', ruleName);
+			}
+			uci.commit('firewall');
+			if (mode != 'paused') {
+				const timers = readJsonFile(TIMERS_FILE, {});
+				if (timers[mac]) {
+					delete timers[mac];
+					writeJsonFile(TIMERS_FILE, timers, 0o600);
+				}
+			}
+
+			// 2. Update direct-macs.txt for Per-Device Direct (Bypass) routing
+			const directMap = {};
+			const raw = readfile(DIRECT_MACS_FILE) || '';
+			for (let line in split(raw, '\n')) {
+				const m = lc(trim(line));
+				if (match(m, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) directMap[m] = true;
+			}
+			if (mode == 'direct') directMap[mac] = true;
+			else delete directMap[mac];
+
+			const outMacs = keys(directMap);
+			writefile(DIRECT_MACS_FILE, length(outMacs) > 0 ? (join('\n', outMacs) + '\n') : '');
+			chmod(DIRECT_MACS_FILE, 0o600);
+
+			runCmd(`${BYPASS_CTL} apply >/dev/null 2>&1 || true`);
+			runCmd('/etc/init.d/firewall reload >/dev/null 2>&1 &');
+			return { ok: true, mac: mac, mode: mode };
+		}
+	},
+
+	deviceWake: {
+		args: { mac: 'string' },
+		call: function(req) {
+			const mac = lc(trim(req.args.mac || ''));
+			if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) {
+				return { ok: false, error: 'Invalid MAC address' };
+			}
+			const qmac = shellquote(mac);
+			if (access('/usr/bin/etherwake')) {
+				runCmd(`/usr/bin/etherwake -i br-lan ${qmac} 2>&1`);
+				return { ok: true };
+			}
+			if (access('/usr/sbin/etherwake')) {
+				runCmd(`/usr/sbin/etherwake -i br-lan ${qmac} 2>&1`);
+				return { ok: true };
+			}
+			const bbCheck = trim(runCmd('busybox --list 2>/dev/null | grep -x ether-wake || true'));
+			if (bbCheck == 'ether-wake') {
+				runCmd(`busybox ether-wake -i br-lan ${qmac} 2>&1`);
+				return { ok: true };
+			}
+			if (access('/usr/bin/wol')) {
+				runCmd(`/usr/bin/wol ${qmac} 2>&1`);
+				return { ok: true };
+			}
+			return { ok: false, error: 'Wake-on-LAN requires etherwake (run: apk add etherwake)' };
+		}
+	},
+
+	trafficReset: {
+		call: function() {
+			runCmd(`${TRAFFIC_CTL} reset >/dev/null 2>&1 || true`);
+			return { ok: true };
+		}
+	},
+
+	watchdogGet: {
+		call: function() {
+			return { ok: true, watchdog: getWatchdogState() };
+		}
+	},
+
+	watchdogSave: {
+		args: { enabled: false, auto_failover: true },
+		call: function(req) {
+			ensureDirs();
+			const en = req.args.enabled ? '1' : '0';
+			const af = req.args.auto_failover ? '1' : '0';
+			writefile(WATCHDOG_CONF, `WATCHDOG_ENABLED=${en}\nAUTO_FAILOVER=${af}\n`);
+			chmod(WATCHDOG_CONF, 0o600);
+			writefile('/tmp/kayos-wd-fails', '0\n');
+			return { ok: true, watchdog: getWatchdogState() };
+		}
+	},
+
+	systemBackupExport: {
+		call: function() {
+			ensureDirs();
+			const tmpTar = '/tmp/kayos-backup-export.tar.gz';
+			runCmd(`rm -f ${tmpTar}; tar -C /etc --exclude='kayos/bypass/git-cidrs.txt' --exclude='kayos/bypass/git-domains.txt' --exclude='kayos/traffic.json' -czf ${tmpTar} kayos 2>/dev/null`);
+			if (!stat(tmpTar)) {
+				return { ok: false, error: 'Failed to create backup archive' };
+			}
+			const b64 = trim(runCmd(`base64 ${tmpTar} 2>/dev/null | tr -d '\n'`));
+			unlink(tmpTar);
+			if (length(b64) < 16) {
+				return { ok: false, error: 'Failed to encode backup archive' };
+			}
+			const lt = localtime(time());
+			const fname = sprintf('kayos-backup-%04d-%02d-%02d.tar.gz', lt.year, lt.mon, lt.mday);
+			return { ok: true, filename: fname, data_b64: b64 };
+		}
+	},
+
+	systemBackupRestore: {
+		args: { data_b64: 'string' },
+		call: function(req) {
+			const b64 = trim(req.args.data_b64 || '');
+			if (length(b64) < 20 || length(b64) > 2800000) {
+				return { ok: false, error: 'Invalid backup archive size' };
+			}
+			const tmpB64 = '/tmp/kayos-restore.b64';
+			const tmpTar = '/tmp/kayos-restore.tar.gz';
+			writefile(tmpB64, b64 + '\n');
+			runCmd(`base64 -d ${tmpB64} > ${tmpTar} 2>/dev/null || true`);
+			unlink(tmpB64);
+			if (!stat(tmpTar)) {
+				return { ok: false, error: 'Failed to decode backup file' };
+			}
+			const listOut = trim(runCmd(`tar -tzf ${tmpTar} 2>/dev/null || true`));
+			if (length(listOut) == 0) {
+				unlink(tmpTar);
+				return { ok: false, error: 'Invalid .tar.gz archive' };
+			}
+			for (let entry in split(listOut, '\n')) {
+				const e = trim(entry);
+				if (length(e) == 0) continue;
+				if (substr(e, 0, 6) != 'kayos/' && e != 'kayos') {
+					unlink(tmpTar);
+					return { ok: false, error: 'Unsafe archive path: ' + e };
+				}
+				if (index(e, '..') >= 0 || substr(e, 0, 1) == '/') {
+					unlink(tmpTar);
+					return { ok: false, error: 'Unsafe archive path: ' + e };
+				}
+			}
+			runCmd(`tar -C /etc -xzf ${tmpTar} 2>/dev/null`);
+			unlink(tmpTar);
+			runCmd('chmod 0700 /etc/kayos /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/singbox 2>/dev/null || true');
+			runCmd(`${BYPASS_CTL} apply >/dev/null 2>&1 || true`);
+			runCmd(`${LED_CTL} apply >/dev/null 2>&1 || true`);
+			return { ok: true };
+		}
+	},
+
+	systemCheckUpdate: {
+		call: function() {
+			const ver = readJsonFile(VERSION_FILE, { version: KAYOS_VERSION, commit: '' });
+			const localCommit = trim(ver.commit || '');
+			const raw = runCmd("uclient-fetch -q -T 10 -O - 'https://api.github.com/repos/kayvancreates/KayOS/commits/main' 2>/dev/null || wget -q -T 10 -O - 'https://api.github.com/repos/kayvancreates/KayOS/commits/main' 2>/dev/null || true");
+			if (length(raw) < 20) {
+				return { ok: false, error: 'Cannot reach GitHub (check internet)', local_version: KAYOS_VERSION, local_commit: localCommit };
+			}
+			let parsed = null;
+			try { parsed = json(raw); } catch (e) {}
+			if (!parsed || !parsed.sha) {
+				return { ok: false, error: 'Invalid GitHub response', local_version: KAYOS_VERSION, local_commit: localCommit };
+			}
+			const remoteCommit = substr(parsed.sha, 0, 7);
+			const msgFull = (parsed.commit && parsed.commit.message) || '';
+			const remoteMsg = split(msgFull, '\n')[0] || '';
+			const updateAvailable = (length(localCommit) == 0 || localCommit != remoteCommit);
+			return {
+				ok: true,
+				local_version: ver.version || KAYOS_VERSION,
+				local_commit: localCommit || 'unknown',
+				remote_commit: remoteCommit,
+				remote_msg: remoteMsg,
+				update_available: updateAvailable
+			};
+		}
+	},
+
+	systemDoUpdate: {
+		call: function() {
+			if (!access(SELF_UPDATE_SH)) {
+				return { ok: false, error: 'Updater script not found' };
+			}
+			runCmd(`(sleep 1; sh ${SELF_UPDATE_SH}) >/tmp/kayos-update.log 2>&1 &`);
+			return { ok: true };
 		}
 	}
 };

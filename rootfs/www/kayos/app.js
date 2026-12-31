@@ -58,6 +58,8 @@ const state = {
   sb: { installed: false, profiles: [], logs: [] },
   sbPings: {},
   bypass: null,
+  watchdog: { enabled: false, auto_failover: true, fails: 0, last_ok: 0, logs: [] },
+  updateInfo: null,
   led: { mode: 'auto', color: '#007aff', brightness: 80, has_rgb: true },
   netInfo: null,
   netChecking: false,
@@ -411,6 +413,8 @@ async function refreshData(full = false) {
       state.wg = await api.call('wgList');
       state.sb = await api.call('sbList');
       state.bypass = await api.call('bypassGet');
+      const wd = await api.call('watchdogGet').catch(() => null);
+      if (wd && wd.watchdog) state.watchdog = wd.watchdog;
     }
     if (full || state.tab === 'uplink') {
       state.uplink = await api.call('uplinkGet');
@@ -1528,6 +1532,30 @@ function renderVpn() {
     ${btnHint('hintBypass', 'ok')}
   </form>
 
+  <!-- Toggleable Smart VPN Watchdog & Auto-Failover -->
+  <form id="watchdog-form" class="glass card">
+    <div class="card-head">
+      <div>
+        <div class="card-title">🩺 ${t('watchdogTitle')}</div>
+        <div class="card-sub">${t('watchdogSub')}</div>
+      </div>
+      <div class="row-gap">
+        <span class="badge ${state.watchdog?.enabled ? 'badge-green' : 'badge-muted'}">
+          ${state.watchdog?.enabled ? t('watchdogOnBadge') : t('watchdogOffBadge')}
+        </span>
+        ${renderSwitch(!!state.watchdog?.enabled, 'toggle-watchdog', 'on')}
+      </div>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;">
+      <input id="watchdog-failover" type="checkbox" ${state.watchdog?.auto_failover !== false ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--blue);" />
+      <span>${t('watchdogFailover')}</span>
+    </label>
+    ${(state.watchdog?.logs || []).length ? `<div class="log-box" style="max-height:110px;">${esc(state.watchdog.logs.join('\n'))}</div>` : ''}
+    <div>
+      <button type="submit" class="btn btn-primary">${t('watchdogSaveBtn')}</button>
+    </div>
+  </form>
+
   <!-- Live Logs -->
   <section class="glass card">
     <div class="card-head">
@@ -1624,31 +1652,45 @@ function renderDevices() {
         <div class="card-title">${t('devicesTitle')} ${infoTip('tipDevices')}</div>
         <div class="card-sub">${t('devicesSub')}</div>
       </div>
-      <button type="button" class="btn" data-action="refresh-now">${t('refresh')}</button>
+      <div class="row-gap">
+        <button type="button" class="btn" data-action="traffic-reset">↺ ${t('trafficResetBtn')}</button>
+        <button type="button" class="btn" data-action="refresh-now">${t('refresh')}</button>
+      </div>
     </div>
 
     ${state.devices.length === 0 ? `<div class="muted" style="padding:18px 0;">${t('noDevices')}</div>` : `
       <div class="list-group">
-        ${state.devices.map(d => `
+        ${state.devices.map(d => {
+          const mode = d.vpn_mode || (d.paused ? 'paused' : (d.direct_bypass ? 'direct' : 'vpn'));
+          const totalTraffic = (d.rx_bytes || 0) + (d.tx_bytes || 0);
+          return `
           <div class="list-row">
             <div class="row-gap" style="min-width:0;">
-              <div class="tile-icon ${d.paused ? '' : 'on-blue'}" style="width:34px;height:34px;">${iconSvg('device')}</div>
+              <div class="tile-icon ${mode === 'paused' ? '' : (mode === 'direct' ? 'on-green' : 'on-blue')}" style="width:34px;height:34px;">${iconSvg('device')}</div>
               <div style="min-width:0;">
                 <div class="row-gap">
                   <strong>${esc(d.display_name)}</strong>
-                  <span class="badge ${d.paused ? 'badge-red' : 'badge-green'}">${d.paused ? t('paused') : t('online')}</span>
+                  <span class="badge ${mode === 'paused' ? 'badge-red' : (mode === 'direct' ? 'badge-green' : 'badge-blue')}">
+                    ${mode === 'paused' ? t('routePaused') : (mode === 'direct' ? `🌐 ${t('routeDirect')}` : `🛡️ ${t('routeVpn')}`)}
+                  </span>
+                  ${totalTraffic > 0 ? `<span class="badge badge-muted mono">↓ ${fmtBytes(d.rx_bytes)} • ↑ ${fmtBytes(d.tx_bytes)}</span>` : ''}
                   ${d.pause_until ? `<span class="badge badge-muted mono">⏱ ${Math.max(1, Math.ceil((d.pause_until - Math.floor(Date.now()/1000)) / 60))}m</span>` : ''}
                 </div>
                 <div class="card-sub mono">${esc(d.ip || '-')} • ${esc(d.mac)} • ${esc(d.band)}${d.signal !== null ? ` (${d.signal} dBm)` : ''}</div>
               </div>
             </div>
             <div class="row-gap">
+              <div class="pill-group">
+                <button type="button" class="pill-btn ${mode === 'vpn' ? 'active' : ''}" data-action="device-route:${esc(d.mac)}:vpn">🛡️ ${t('routeVpn')}</button>
+                <button type="button" class="pill-btn ${mode === 'direct' ? 'active' : ''}" data-action="device-route:${esc(d.mac)}:direct">🌐 ${t('routeDirect')}</button>
+                <button type="button" class="pill-btn ${mode === 'paused' ? 'active' : ''}" data-action="device-route:${esc(d.mac)}:paused">⏸ ${t('routePaused')}</button>
+              </div>
               <button type="button" class="btn" data-action="device-timer" data-mac="${esc(d.mac)}" data-name="${esc(d.display_name)}">⏱ ${t('timerBtn')}</button>
               <button type="button" class="btn" data-action="device-rename" data-mac="${esc(d.mac)}" data-nick="${esc(d.nickname || d.display_name)}" data-paused="${d.paused ? '1' : '0'}">${t('rename')}</button>
-              ${renderSwitch(!d.paused, `toggle-device:${esc(d.mac)}:${esc(d.nickname || '')}`, 'on')}
+              <button type="button" class="btn" data-action="device-wake:${esc(d.mac)}" title="Wake-on-LAN">⚡ ${t('wakeBtn')}</button>
             </div>
-          </div>
-        `).join('')}
+          </div>`;
+        }).join('')}
       </div>
     `}
   </section>`;
@@ -1788,6 +1830,41 @@ function renderSystem() {
         </div>
       </div>
     </form>
+
+    <div class="glass card">
+      <div>
+        <div class="card-title">💾 ${t('backupTitle')}</div>
+        <div class="card-sub">${t('backupSub')}</div>
+      </div>
+      <div class="row-gap">
+        <button type="button" class="btn btn-primary" data-action="backup-export">⬇ ${t('backupExportBtn')}</button>
+        <button type="button" class="btn" data-action="backup-restore-pick">⬆ ${t('backupRestoreBtn')}</button>
+        <input id="backup-restore-input" type="file" accept=".tar.gz,.tgz,application/gzip" style="display:none;" />
+      </div>
+    </div>
+
+    <div class="glass card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">🚀 ${t('updateTitle')}</div>
+          <div class="card-sub">${t('updateSub')}</div>
+        </div>
+        <span class="badge badge-blue mono">v${esc(sys.version || '1.3.0')}</span>
+      </div>
+      ${state.updateInfo ? (state.updateInfo.ok ? `
+        <div class="row-gap">
+          <span class="badge ${state.updateInfo.update_available ? 'badge-blue' : 'badge-green'}">
+            ${state.updateInfo.update_available ? t('updateAvailable') : t('updateUpToDate')}
+          </span>
+          <span class="badge badge-muted mono">${esc(state.updateInfo.local_commit)} → ${esc(state.updateInfo.remote_commit)}</span>
+        </div>
+        ${state.updateInfo.remote_msg ? `<div class="card-sub mono">${esc(state.updateInfo.remote_msg)}</div>` : ''}
+      ` : `<div class="badge badge-red">${esc(state.updateInfo.error || 'Error')}</div>`) : ''}
+      <div class="row-gap">
+        <button type="button" class="btn" data-action="check-update">↻ ${t('updateCheckBtn')}</button>
+        ${state.updateInfo?.ok && state.updateInfo.update_available ? `<button type="button" class="btn btn-primary" data-action="do-update">⬇ ${t('updateInstallBtn')}</button>` : ''}
+      </div>
+    </div>
   </div>`;
 }
 
@@ -2113,7 +2190,7 @@ function render() {
       <div class="brand-wrap">
         <img src="/kayos/favicon.svg" alt="KayOS" style="width:42px;height:42px;border-radius:14px;box-shadow:0 8px 22px rgba(10,132,255,0.32);flex-shrink:0;" />
         <div style="min-width:0;">
-          <div class="brand-title">${t('brand')} ${isMember ? `<span class="badge badge-blue">👤 ${t('memberBadge')}</span>` : `<span class="badge badge-green">v1.2</span>`}</div>
+          <div class="brand-title">${t('brand')} ${isMember ? `<span class="badge badge-blue">👤 ${t('memberBadge')}</span>` : `<span class="badge badge-green">v1.3</span>`}</div>
           <div class="brand-sub">${isMember ? t('memberWelcome') : `${esc(sys.model || 'OpenWrt')} • ${esc(sys.hostname || 'KayOS')}`}</div>
         </div>
       </div>
@@ -2493,6 +2570,47 @@ function bindEvents() {
     };
   }
 
+  const watchdogForm = document.getElementById('watchdog-form');
+  if (watchdogForm) {
+    watchdogForm.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const auto_failover = !!document.getElementById('watchdog-failover')?.checked;
+        const res = await api.call('watchdogSave', { enabled: !!state.watchdog?.enabled, auto_failover });
+        if (res?.watchdog) state.watchdog = res.watchdog;
+        toast(t('savedOk'));
+        render();
+      } catch (err) {
+        toast(err.message || 'Error', 'err');
+      }
+    };
+  }
+
+  const backupInput = document.getElementById('backup-restore-input');
+  if (backupInput) {
+    backupInput.onchange = async () => {
+      const file = backupInput.files?.[0];
+      if (!file) return;
+      if (!confirm(t('backupRestoreConfirm'))) { backupInput.value = ''; return; }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const dataUrl = String(reader.result || '');
+          const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          const res = await api.call('systemBackupRestore', { data_b64: b64 });
+          if (!res.ok) throw new Error(res.error || 'Restore failed');
+          toast(t('backupRestoredOk'));
+          await refreshData(true);
+        } catch (err) {
+          toast(err.message || 'Error', 'err');
+        } finally {
+          backupInput.value = '';
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+  }
+
   const memberForm = document.getElementById('member-form');
   if (memberForm) {
     memberForm.onsubmit = async (e) => {
@@ -2677,7 +2795,8 @@ function bindEvents() {
     'vpn-connect', 'vpn-disconnect', 'vpn-delete',
     'wg-connect', 'wg-disconnect', 'wg-delete',
     'sb-connect', 'sb-disconnect', 'sb-delete', 'sb-ping', 'sb-ping-all',
-    'weather-refresh', 'rates-refresh', 'reboot', 'wiz-next', 'refresh-now', 'logout'
+    'weather-refresh', 'rates-refresh', 'reboot', 'wiz-next', 'refresh-now', 'logout',
+    'traffic-reset', 'backup-export', 'check-update', 'do-update'
   ]);
 
   appEl.querySelectorAll('[data-action]').forEach(el => {
@@ -3006,6 +3125,56 @@ function bindEvents() {
               return { ok: res?.ok !== false, errorMsg: res?.error };
             });
           }
+        } else if (act === 'toggle-watchdog') {
+          await runSwitchToggle(el, async (wantOn) => {
+            const af = document.getElementById('watchdog-failover') ? !!document.getElementById('watchdog-failover').checked : (state.watchdog?.auto_failover !== false);
+            const res = await api.call('watchdogSave', { enabled: wantOn, auto_failover: af });
+            if (res?.watchdog) state.watchdog = res.watchdog;
+            if (res?.ok === false) return { ok: false, errorMsg: res.error };
+            toast(t('savedOk'));
+            return { ok: true };
+          });
+        } else if (act === 'traffic-reset') {
+          await api.call('trafficReset');
+          toast(t('savedOk'));
+          await refreshData(true);
+        } else if (act.startsWith('device-route:')) {
+          const rest = act.slice('device-route:'.length);
+          const lastColon = rest.lastIndexOf(':');
+          const mac = rest.slice(0, lastColon);
+          const mode = rest.slice(lastColon + 1);
+          const res = await api.call('deviceSetRoute', { mac, mode });
+          if (!res.ok) throw new Error(res.error || 'Error');
+          toast(t('savedOk'));
+          await refreshData(true);
+        } else if (act.startsWith('device-wake:')) {
+          const mac = act.slice('device-wake:'.length);
+          const res = await api.call('deviceWake', { mac });
+          if (!res.ok) throw new Error(res.error || 'Wake failed');
+          toast(t('wakeSent'));
+        } else if (act === 'backup-export') {
+          const res = await api.call('systemBackupExport');
+          if (!res.ok || !res.data_b64) throw new Error(res.error || 'Backup failed');
+          const bin = atob(res.data_b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const blob = new Blob([bytes], { type: 'application/gzip' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = res.filename || 'kayos-backup.tar.gz';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          toast(t('savedOk'));
+        } else if (act === 'backup-restore-pick') {
+          document.getElementById('backup-restore-input')?.click();
+        } else if (act === 'check-update') {
+          state.updateInfo = await api.call('systemCheckUpdate');
+          render();
+        } else if (act === 'do-update') {
+          const res = await api.call('systemDoUpdate');
+          if (!res.ok) throw new Error(res.error || 'Update failed');
+          toast(t('updateStarting'));
         } else if (act === 'reboot') {
           if (!confirm(t('rebootConfirm'))) return;
           await api.call('systemReboot');

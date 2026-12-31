@@ -65,9 +65,11 @@ Most router dashboards are built as once-a-year setup pages you dread opening. *
 - **OpenVPN:** Drag & drop `.ovpn` files directly into the browser, store credentials securely (`chmod 600`), toggle Kill Switch, and inspect live tunnel logs.
 - **WireGuard:** Drop `.conf` files and connect with kernel-level performance.
 - **V2Ray / Sing-box:** Import `vless://`, `vmess://`, `trojan://`, `ss://`, `hy2://` links or subscription URLs with per-node latency ping testing.
-- **Smart Kernel Bypass (`nftables`):** Automatically route local/Iranian CIDRs directly outside the VPN tunnel (pre-cached + 1-click GitHub list updates + custom IPs/domains).
+- **Smart Kernel Bypass (`nftables` + `bootmortis` Domains):** Route local/Iranian CIDRs (`Chocolate4U`, `ipverse`) AND Iran-hosted domains (`bootmortis/iran-hosted-domains` via `dnsmasq-full` `nftset`) directly outside the VPN tunnel — compatible with Kill Switch, plus **automatic Zero-DNS-Leak protection** across all 3 VPN engines.
+- **Toggleable Smart VPN Watchdog & Auto-Failover:** Optional background health monitor (OFF by default) that auto-reconnects or fails over to your next VPN profile if a tunnel stalls.
 - **Dual Internet Uplink:** Switch cleanly between **Ethernet WAN** (DHCP / PPPoE / Static / Custom DNS) and **Wi-Fi Uplink / Hotspot Repeater** (scan nearby 2.4 GHz & 5 GHz networks or tether from your phone).
-- **Connected Devices & Pause Timers:** Assign friendly nicknames and pause internet per device (30m, 1h, 2h, until morning, or manual).
+- **Per-Device VPN Routing, Live Traffic Stats & Wake-on-LAN:** Set every device to **`VPN`**, **`Direct (Bypass)`**, or **`Paused`** (with bedtime timers), track daily RX/TX usage per device via `nftables`, and wake LAN PCs with 1-tap WoL.
+- **1-Click Backup/Restore & Self-Updater:** Export/restore all KayOS settings in a compact `.tar.gz` archive and update KayOS straight from GitHub inside the System tab.
 - **Advanced KayOS (Themed LuCI):** Need low-level OpenWrt controls? Open `/cgi-bin/luci/` — fully preserved and restyled in matching KayOS Glass.
 - **Real-Time Bilingual & Themes:** Instant **English (LTR) ↔ Persian (RTL)** mirroring with self-hosted **Vazirmatn** variable font, plus 1-tap **Dark / Light** mode.
 
@@ -77,7 +79,13 @@ Most router dashboards are built as once-a-year setup pages you dread opening. *
 
 KayOS is **router-agnostic** and works on any modern OpenWrt router (`24.10+` or `25.12+`) with `uhttpd`, `rpcd-mod-ucode`, and `luci`.
 
-### 1. Clone & Deploy from macOS / Linux
+### Option A — One-Line Install Directly on Any OpenWrt Router (SSH)
+
+```sh
+sh -c "$(wget -qO- https://raw.githubusercontent.com/kayvancreates/KayOS/main/install.sh)"
+```
+
+### Option B — Clone & Deploy from macOS / Linux
 
 ```bash
 git clone https://github.com/kayvancreates/KayOS.git
@@ -95,11 +103,13 @@ Install only the engines you want — KayOS detects installed engines automatica
 ```sh
 # OpenWrt 25.12+ (apk)
 apk update
-apk add umdns openvpn-openssl wireguard-tools sing-box
+apk add umdns openvpn-openssl wireguard-tools sing-box etherwake
+# Optional: enable domain-level nftset bypass (bootmortis/iran-hosted-domains)
+apk del dnsmasq && apk add dnsmasq-full
 
 # OpenWrt 24.10 (opkg)
 opkg update
-opkg install umdns openvpn-openssl wireguard-tools sing-box
+opkg install umdns openvpn-openssl wireguard-tools sing-box etherwake
 ```
 
 - **`umdns`** enables zero-config **`http://kayos.local`** on macOS, iPhone, iPad, Windows, and Linux.

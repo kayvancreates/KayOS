@@ -4,6 +4,7 @@ set -eu
 TARGET="${1:-root@192.168.1.1}"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 ROOTFS_DIR="$SCRIPT_DIR/../rootfs"
+LOCAL_SHA="$(git -C "$SCRIPT_DIR/.." rev-parse --short HEAD 2>/dev/null || echo dev)"
 
 echo "Backing up original LuCI index.html (if first install) on $TARGET..."
 ssh "$TARGET" '
@@ -16,12 +17,16 @@ mkdir -p /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/si
 echo "Deploying KayOS rootfs to $TARGET..."
 COPYFILE_DISABLE=1 tar -C "$ROOTFS_DIR" -cf - . | ssh "$TARGET" "tar -C / -xf -"
 
-echo "Setting permissions, hostname, and restarting rpcd & uhttpd..."
-ssh "$TARGET" '
+echo "Setting permissions, hostname, cache-busting, and restarting rpcd & uhttpd..."
+ssh "$TARGET" "LOCAL_SHA='$LOCAL_SHA';" '
 set -eu
-chmod 0755 /usr/libexec/kayos/openvpn-ctl.sh /usr/libexec/kayos/bypass-ctl.sh /usr/libexec/kayos/led-ctl.sh /usr/libexec/kayos/timer-tick.sh /usr/libexec/kayos/vpn-engines.sh /usr/libexec/kayos/vpn-dns.sh /usr/libexec/kayos/vpn-up.sh /usr/libexec/kayos/vpn-down.sh /etc/init.d/kayos-vpn /etc/init.d/kayos-singbox /etc/hotplug.d/iface/95-kayos-bypass
+chmod 0755 /usr/libexec/kayos/openvpn-ctl.sh /usr/libexec/kayos/bypass-ctl.sh /usr/libexec/kayos/led-ctl.sh /usr/libexec/kayos/timer-tick.sh /usr/libexec/kayos/vpn-engines.sh /usr/libexec/kayos/vpn-dns.sh /usr/libexec/kayos/vpn-up.sh /usr/libexec/kayos/vpn-down.sh /usr/libexec/kayos/watchdog-ctl.sh /usr/libexec/kayos/traffic-ctl.sh /usr/libexec/kayos/self-update.sh /etc/init.d/kayos-vpn /etc/init.d/kayos-singbox /etc/hotplug.d/iface/95-kayos-bypass
 chmod 0644 /usr/share/rpcd/ucode/kayos /usr/share/rpcd/acl.d/kayos.json
 chmod 0700 /etc/kayos /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/singbox
+VER="$(date +%s)"
+sed -i "s|/kayos/style\.css[^\"]*|/kayos/style.css?v=${VER}|g; s|/kayos/app\.js[^\"]*|/kayos/app.js?v=${VER}|g" /www/index.html
+printf "{\"version\":\"1.3.0\",\"commit\":\"%s\",\"updated_at\":%s}\n" "$LOCAL_SHA" "$VER" > /etc/kayos/version.json
+chmod 0600 /etc/kayos/version.json
 touch /etc/crontabs/root
 if ! grep -q '/usr/libexec/kayos/timer-tick.sh' /etc/crontabs/root 2>/dev/null; then
   echo '* * * * * /usr/libexec/kayos/timer-tick.sh' >> /etc/crontabs/root
@@ -52,6 +57,7 @@ fi
 uci set luci.themes.KayOS="/luci-static/kayos"
 uci set luci.main.mediaurlbase="/luci-static/kayos"
 uci commit luci
+/usr/libexec/kayos/traffic-ctl.sh sync >/dev/null 2>&1 || true
 /etc/init.d/system reload >/dev/null 2>&1 || true
 /etc/init.d/rpcd restart
 /etc/init.d/uhttpd restart

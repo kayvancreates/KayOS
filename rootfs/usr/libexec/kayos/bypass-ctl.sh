@@ -5,6 +5,7 @@ CONF="/etc/kayos/bypass.conf"
 BYPASS_DIR="/etc/kayos/bypass"
 GIT_CIDRS="$BYPASS_DIR/git-cidrs.txt"
 GIT_DOMAINS="$BYPASS_DIR/git-domains.txt"
+DIRECT_MACS="$BYPASS_DIR/direct-macs.txt"
 CUSTOM_FILE="$BYPASS_DIR/custom.txt"
 DEFAULT_URL="https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt"
 DNSMASQ_CONF_DIR="$(uci -q get dhcp.@dnsmasq[0].confdir || echo /tmp/dnsmasq.d)"
@@ -73,7 +74,17 @@ remove_fw_allow() {
 apply_rules() {
 	load_conf
 	cleanup_rules
-	if [ "$BYPASS_ENABLED" != "1" ]; then
+
+	has_direct_macs=0
+	tmp_macs="/tmp/kayos-bypass-macs.tmp"
+	: > "$tmp_macs"
+	if [ -f "$DIRECT_MACS" ]; then
+		grep -oE '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$' "$DIRECT_MACS" | tr 'A-Z' 'a-z' | sort -u > "$tmp_macs" || true
+		[ -s "$tmp_macs" ] && has_direct_macs=1
+	fi
+
+	if [ "$BYPASS_ENABLED" != "1" ] && [ "$has_direct_macs" != "1" ]; then
+		rm -f "$tmp_macs"
 		remove_fw_allow
 		remove_dnsmasq_domains
 		return 0
@@ -121,54 +132,70 @@ apply_rules() {
 		ip rule add fwmark 0x2a lookup 200 prio 100 2>/dev/null || true
 	fi
 
-	# Collect valid IPv4 CIDRs from git list + custom list (+ resolve custom domains if online)
+	# Collect valid IPv4 CIDRs from git list + custom list only when global bypass is enabled
 	tmp_list="/tmp/kayos-bypass-cidrs.tmp"
 	: > "$tmp_list"
 
-	if [ -f "$GIT_CIDRS" ]; then
-		grep -oE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "$GIT_CIDRS" >> "$tmp_list" || true
-	fi
+	if [ "$BYPASS_ENABLED" = "1" ]; then
+		if [ -f "$GIT_CIDRS" ]; then
+			grep -oE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "$GIT_CIDRS" >> "$tmp_list" || true
+		fi
 
-	if [ -f "$CUSTOM_FILE" ]; then
-		while IFS= read -r raw || [ -n "$raw" ]; do
-			item="$(echo "$raw" | tr -d '\r' | sed 's/^[ \t]*//;s/[ \t]*$//')"
-			[ -z "$item" ] && continue
-			case "$item" in
-				\#*) continue ;;
-			esac
-			if echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'; then
-				echo "$item" >> "$tmp_list"
-			elif echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
-				echo "${item}/32" >> "$tmp_list"
-			elif echo "$item" | grep -qE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
-				nslookup "$item" 2>/dev/null | awk '/^Address [0-9]+: /{print $3}' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$' | sed 's|$|/32|' >> "$tmp_list" || true
-			fi
-		done < "$CUSTOM_FILE"
+		if [ -f "$CUSTOM_FILE" ]; then
+			while IFS= read -r raw || [ -n "$raw" ]; do
+				item="$(echo "$raw" | tr -d '\r' | sed 's/^[ \t]*//;s/[ \t]*$//')"
+				[ -z "$item" ] && continue
+				case "$item" in
+					\#*) continue ;;
+				esac
+				if echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'; then
+					echo "$item" >> "$tmp_list"
+				elif echo "$item" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+					echo "${item}/32" >> "$tmp_list"
+				elif echo "$item" | grep -qE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+					nslookup "$item" 2>/dev/null | awk '/^Address [0-9]+: /{print $3}' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$' | sed 's|$|/32|' >> "$tmp_list" || true
+				fi
+			done < "$CUSTOM_FILE"
+		fi
 	fi
 
 	sort -u "$tmp_list" -o "$tmp_list"
 	count="$(wc -l < "$tmp_list" | tr -d ' ')"
-	[ "$count" -gt 0 ] || { rm -f "$tmp_list"; return 0; }
+	if [ "$count" -eq 0 ] && [ "$has_direct_macs" != "1" ]; then
+		rm -f "$tmp_list" "$tmp_macs"
+		return 0
+	fi
 
 	nft_file="/tmp/kayos-bypass.nft"
 	{
 		echo "table inet kayos_bypass {"
-		echo "  set bypass_v4 {"
-		echo "    type ipv4_addr"
-		echo "    flags interval"
-		echo "    auto-merge"
-		echo "    elements = {"
-		awk '{printf "      %s,\n", $1}' "$tmp_list"
-		echo "    }"
-		echo "  }"
+		if [ "$count" -gt 0 ]; then
+			echo "  set bypass_v4 {"
+			echo "    type ipv4_addr"
+			echo "    flags interval"
+			echo "    auto-merge"
+			echo "    elements = {"
+			awk '{printf "      %s,\n", $1}' "$tmp_list"
+			echo "    }"
+			echo "  }"
+		fi
 		echo "  set bypass_dyn_v4 {"
 		echo "    type ipv4_addr"
 		echo "    flags timeout"
 		echo "    timeout 1h"
 		echo "  }"
+		if [ "$has_direct_macs" = "1" ]; then
+			echo "  set bypass_macs {"
+			echo "    type ether_addr"
+			echo "    elements = {"
+			awk '{printf "      %s,\n", $1}' "$tmp_macs"
+			echo "    }"
+			echo "  }"
+		fi
 		echo "  chain prerouting {"
 		echo "    type filter hook prerouting priority mangle; policy accept;"
-		echo "    iifname \"br-lan\" ip daddr @bypass_v4 meta mark set 0x2a ct mark set 0x2a"
+		[ "$has_direct_macs" = "1" ] && echo "    iifname \"br-lan\" ether saddr @bypass_macs meta mark set 0x2a ct mark set 0x2a"
+		[ "$count" -gt 0 ] && echo "    iifname \"br-lan\" ip daddr @bypass_v4 meta mark set 0x2a ct mark set 0x2a"
 		echo "    iifname \"br-lan\" ip daddr @bypass_dyn_v4 meta mark set 0x2a ct mark set 0x2a"
 		echo "    iifname \"br-lan\" ct mark 0x2a meta mark set 0x2a"
 		echo "  }"
@@ -176,10 +203,10 @@ apply_rules() {
 	} > "$nft_file"
 
 	nft -f "$nft_file"
-	rm -f "$nft_file" "$tmp_list"
+	rm -f "$nft_file" "$tmp_list" "$tmp_macs"
 
-	# Populate dnsmasq-full nftset rules for Iran-hosted domains (e.g. bootmortis/iran-hosted-domains)
-	if has_dnsmasq_nftset && [ -s "$GIT_DOMAINS" ]; then
+	# Populate dnsmasq-full nftset rules for Iran-hosted domains when global bypass is enabled
+	if [ "$BYPASS_ENABLED" = "1" ] && has_dnsmasq_nftset && [ -s "$GIT_DOMAINS" ]; then
 		mkdir -p "$DNSMASQ_CONF_DIR"
 		tmp_dns="/tmp/kayos-bypass-domains.tmp"
 		{
@@ -269,7 +296,9 @@ case "$cmd" in
 		;;
 	refresh-route)
 		load_conf
-		[ "$BYPASS_ENABLED" = "1" ] && apply_rules || true
+		if [ "$BYPASS_ENABLED" = "1" ] || [ -s "$DIRECT_MACS" ]; then
+			apply_rules
+		fi
 		;;
 	*)
 		echo "usage: $0 {apply|update|refresh-route}" >&2

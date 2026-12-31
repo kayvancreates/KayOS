@@ -42,3 +42,6 @@ fi
 if [ -f /etc/kayos/led.conf ] && grep -q '^LED_MODE=auto' /etc/kayos/led.conf 2>/dev/null; then
 	/usr/libexec/kayos/led-ctl.sh apply >/dev/null 2>&1 || true
 fi
+
+[ -x /usr/libexec/kayos/traffic-ctl.sh ] && /usr/libexec/kayos/traffic-ctl.sh sync >/dev/null 2>&1 || true
+[ -x /usr/libexec/kayos/watchdog-ctl.sh ] && /usr/libexec/kayos/watchdog-ctl.sh tick >/dev/null 2>&1 || true
