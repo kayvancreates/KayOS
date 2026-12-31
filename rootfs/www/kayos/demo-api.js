@@ -59,8 +59,19 @@ const demo = {
     git_count: 2057,
     domain_count: 48210,
     has_nftset: true,
+    categories: ['banking', 'streaming'],
     custom_text: 'digikala.com\nsnapp.ir\n',
     active_in_nft: true
+  },
+  dns: {
+    profile: 'cloudflare',
+    servers: []
+  },
+  schedules: {
+    devices: {
+      '3c:22:fb:0e:55:55': { enabled: true, start: '22:30', end: '07:00', days: [0, 1, 2, 3, 4, 5, 6] }
+    },
+    led_night: { enabled: true, start: '23:00', end: '07:00' }
   },
   watchdog: {
     enabled: false,
@@ -194,7 +205,7 @@ export async function demoCall(method, params = {}, role = 'admin') {
         storage_total: 3686 * 1024 * 1024,
         storage_free: 3510 * 1024 * 1024,
         needs_password: false,
-        version: '1.3.0'
+        version: '1.4.0'
       },
       wan: { ...demo.wan, rx_bytes: demo.rxBytes, tx_bytes: demo.txBytes },
       lan: { ip: '192.168.2.1', netmask: '255.255.255.0' },
@@ -215,7 +226,7 @@ export async function demoCall(method, params = {}, role = 'admin') {
   if (method === 'memberOverview') {
     tickTraffic();
     return {
-      system: { hostname: demo.hostname, model: 'Google WiFi (Gale) • Live Demo', release: '25.12.7', uptime: nowSec - demo.uptimeBase, version: '1.3.0' },
+      system: { hostname: demo.hostname, model: 'Google WiFi (Gale) • Live Demo', release: '25.12.7', uptime: nowSec - demo.uptimeBase, version: '1.4.0' },
       wan: { up: demo.wan.up, proto: demo.wan.proto, rx_bytes: demo.rxBytes, tx_bytes: demo.txBytes },
       vpn: getActiveVpnInfo(),
       devices_online: demo.devices.filter(d => d.online && !d.paused).length,
@@ -282,13 +293,16 @@ export async function demoCall(method, params = {}, role = 'admin') {
   if (method === 'sbDelete') { demo.vpn.sb = demo.vpn.sb.filter(p => p.id !== params.id); return { ok: true }; }
   if (method === 'sbPing') return { ok: true, ms: Math.floor(32 + Math.random() * 55) };
 
-  if (method === 'bypassGet') return { ...demo.bypass };
+  if (method === 'bypassGet') return { ...demo.bypass, categories: [...demo.bypass.categories] };
   if (method === 'bypassSave') {
     demo.bypass.enabled = !!params.enabled;
     demo.bypass.active_in_nft = !!params.enabled;
     if (params.url) demo.bypass.url = params.url;
     if (params.custom_text !== undefined) demo.bypass.custom_text = params.custom_text;
-    return { ok: true, bypass: { ...demo.bypass } };
+    if (params.categories !== undefined) {
+      demo.bypass.categories = String(params.categories || '').split(',').map(s => s.trim()).filter(Boolean);
+    }
+    return { ok: true, bypass: { ...demo.bypass, categories: [...demo.bypass.categories] } };
   }
   if (method === 'bypassUpdate') {
     demo.bypass.updated_at = nowSec;
@@ -412,9 +426,36 @@ export async function demoCall(method, params = {}, role = 'admin') {
   }
   if (method === 'systemBackupRestore') return { ok: true };
   if (method === 'systemCheckUpdate') {
-    return { ok: true, local_version: '1.3.0', local_commit: 'v1.3.0', remote_commit: 'v1.3.0', remote_msg: 'KayOS v1.3.0 — Latest Release', update_available: false };
+    return { ok: true, local_version: '1.4.0', local_commit: 'v1.4.0', remote_commit: 'v1.4.0', remote_msg: 'KayOS v1.4.0 — Latest Release', update_available: false };
   }
   if (method === 'systemDoUpdate') return { ok: true };
+
+  if (method === 'dnsGet') {
+    return { ok: true, dns: { profile: demo.dns.profile, servers: [...demo.dns.servers], vpn_override: demo.vpn.enabled } };
+  }
+  if (method === 'dnsSave') {
+    demo.dns.profile = params.profile || 'auto';
+    demo.dns.servers = String(params.servers || '').split(/[\s,]+/).filter(Boolean);
+    return { ok: true, dns: { profile: demo.dns.profile, servers: [...demo.dns.servers], vpn_override: demo.vpn.enabled } };
+  }
+  if (method === 'schedulesGet') {
+    return { ok: true, schedules: JSON.parse(JSON.stringify(demo.schedules)) };
+  }
+  if (method === 'scheduleSaveDevice') {
+    const mac = String(params.mac || '').toLowerCase();
+    const days = String(params.days || '0,1,2,3,4,5,6').split(',').map(Number).filter(n => !isNaN(n));
+    demo.schedules.devices[mac] = { enabled: !!params.enabled, start: params.start || '23:00', end: params.end || '07:00', days };
+    return { ok: true, schedules: JSON.parse(JSON.stringify(demo.schedules)) };
+  }
+  if (method === 'scheduleDeleteDevice') {
+    const mac = String(params.mac || '').toLowerCase();
+    delete demo.schedules.devices[mac];
+    return { ok: true, schedules: JSON.parse(JSON.stringify(demo.schedules)) };
+  }
+  if (method === 'scheduleSaveLed') {
+    demo.schedules.led_night = { enabled: !!params.enabled, start: params.start || '23:00', end: params.end || '07:00' };
+    return { ok: true, schedules: JSON.parse(JSON.stringify(demo.schedules)) };
+  }
 
   return { ok: true };
 }

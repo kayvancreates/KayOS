@@ -1,0 +1,7 @@
+{
+  "locales": [
+    { "code": "fa", "name": "فارسی", "dir": "rtl", "builtin": true },
+    { "code": "en", "name": "English", "dir": "ltr", "builtin": true },
+    { "code": "tr", "name": "Türkçe", "dir": "ltr", "file": "tr.json" }
+  ]
+}

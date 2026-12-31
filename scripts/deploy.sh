@@ -11,7 +11,7 @@ ssh "$TARGET" '
 if [ -f /www/index.html ] && [ ! -f /www/index.html.luci.bak ]; then
   cp /www/index.html /www/index.html.luci.bak
 fi
-mkdir -p /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/singbox /etc/hotplug.d/iface /etc/crontabs /etc/umdns /usr/libexec/kayos /usr/share/rpcd/ucode /usr/share/rpcd/acl.d /usr/share/ucode/luci/template/themes/kayos /www/kayos/fonts /www/luci-static/kayos
+mkdir -p /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/singbox /etc/hotplug.d/iface /etc/crontabs /etc/umdns /usr/libexec/kayos /usr/share/rpcd/ucode /usr/share/rpcd/acl.d /usr/share/ucode/luci/template/themes/kayos /www/kayos/fonts /www/kayos/locales /www/luci-static/kayos
 '
 
 echo "Deploying KayOS rootfs to $TARGET..."
@@ -20,12 +20,12 @@ COPYFILE_DISABLE=1 tar -C "$ROOTFS_DIR" -cf - . | ssh "$TARGET" "tar -C / -xf -"
 echo "Setting permissions, hostname, cache-busting, and restarting rpcd & uhttpd..."
 ssh "$TARGET" "LOCAL_SHA='$LOCAL_SHA';" '
 set -eu
-chmod 0755 /usr/libexec/kayos/openvpn-ctl.sh /usr/libexec/kayos/bypass-ctl.sh /usr/libexec/kayos/led-ctl.sh /usr/libexec/kayos/timer-tick.sh /usr/libexec/kayos/vpn-engines.sh /usr/libexec/kayos/vpn-dns.sh /usr/libexec/kayos/vpn-up.sh /usr/libexec/kayos/vpn-down.sh /usr/libexec/kayos/watchdog-ctl.sh /usr/libexec/kayos/traffic-ctl.sh /usr/libexec/kayos/self-update.sh /etc/init.d/kayos-vpn /etc/init.d/kayos-singbox /etc/hotplug.d/iface/95-kayos-bypass
+chmod 0755 /usr/libexec/kayos/openvpn-ctl.sh /usr/libexec/kayos/bypass-ctl.sh /usr/libexec/kayos/led-ctl.sh /usr/libexec/kayos/timer-tick.sh /usr/libexec/kayos/vpn-engines.sh /usr/libexec/kayos/vpn-dns.sh /usr/libexec/kayos/vpn-up.sh /usr/libexec/kayos/vpn-down.sh /usr/libexec/kayos/dns-ctl.sh /usr/libexec/kayos/watchdog-ctl.sh /usr/libexec/kayos/traffic-ctl.sh /usr/libexec/kayos/self-update.sh /etc/init.d/kayos-vpn /etc/init.d/kayos-singbox /etc/hotplug.d/iface/95-kayos-bypass
 chmod 0644 /usr/share/rpcd/ucode/kayos /usr/share/rpcd/acl.d/kayos.json
 chmod 0700 /etc/kayos /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/singbox
 VER="$(date +%s)"
 sed -i "s|/kayos/style\.css[^\"]*|/kayos/style.css?v=${VER}|g; s|/kayos/app\.js[^\"]*|/kayos/app.js?v=${VER}|g" /www/index.html
-printf "{\"version\":\"1.3.0\",\"commit\":\"%s\",\"updated_at\":%s}\n" "$LOCAL_SHA" "$VER" > /etc/kayos/version.json
+printf "{\"version\":\"1.4.0\",\"commit\":\"%s\",\"updated_at\":%s}\n" "$LOCAL_SHA" "$VER" > /etc/kayos/version.json
 chmod 0600 /etc/kayos/version.json
 touch /etc/crontabs/root
 if ! grep -q '/usr/libexec/kayos/timer-tick.sh' /etc/crontabs/root 2>/dev/null; then

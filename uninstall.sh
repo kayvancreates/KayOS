@@ -38,7 +38,7 @@ done
 uci -q delete firewall.kayos_bypass_allow || true
 uci -q delete firewall.kayos_lan_to_vpn || true
 uci -q delete firewall.kayos_vpn_zone || true
-for sec in $(uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(kayos_pause_[a-z0-9]*\)=rule$/\1/p'); do
+for sec in $(uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(kayos_\(pause\|sched\)_[a-z0-9]*\)=rule$/\1/p'); do
 	uci -q delete "firewall.${sec}" || true
 done
 uci commit firewall

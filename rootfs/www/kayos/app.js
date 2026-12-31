@@ -1,4 +1,4 @@
-import { STRINGS } from './i18n.js';
+import { STRINGS, AVAILABLE_LOCALES, loadLocalePack } from './i18n.js';
 import * as api from './api.js';
 import { renderQrSvg, wifiQrString } from './qr.js';
 import {
@@ -31,10 +31,43 @@ const tipEl = document.getElementById('kayos-tooltip');
 let activeTipBtn = null;
 
 const LED_SWATCHES = ['#ffffff', '#007aff', '#34c759', '#af52de', '#ff9500', '#ff3b30'];
+const ACCENT_SWATCHES = [
+  { id: 'blue', color: '#007AFF', key: 'accentBlue' },
+  { id: 'purple', color: '#AF52DE', key: 'accentPurple' },
+  { id: 'green', color: '#34C759', key: 'accentGreen' },
+  { id: 'orange', color: '#FF9500', key: 'accentOrange' },
+  { id: 'rose', color: '#FF2D55', key: 'accentRose' }
+];
+const DNS_PROFILES = [
+  { id: 'auto', key: 'dnsAuto' },
+  { id: 'cloudflare', key: 'dnsCloudflare' },
+  { id: 'google', key: 'dnsGoogle' },
+  { id: 'quad9', key: 'dnsQuad9' },
+  { id: 'shecan', key: 'dnsShecan' },
+  { id: 'electro', key: 'dnsElectro' },
+  { id: '403', key: 'dns403' },
+  { id: 'radar', key: 'dnsRadar' },
+  { id: 'custom', key: 'dnsCustom' }
+];
+const BYPASS_CATEGORIES = [
+  { id: 'banking', key: 'bypassCatBanking' },
+  { id: 'streaming', key: 'bypassCatStreaming' },
+  { id: 'gaming', key: 'bypassCatGaming' }
+];
+const WEEK_DAYS = [
+  { id: 0, key: 'daySun' },
+  { id: 1, key: 'dayMon' },
+  { id: 2, key: 'dayTue' },
+  { id: 3, key: 'dayWed' },
+  { id: 4, key: 'dayThu' },
+  { id: 5, key: 'dayFri' },
+  { id: 6, key: 'daySat' }
+];
 
 const state = {
   lang: localStorage.getItem('kayos_lang') || 'fa',
   theme: localStorage.getItem('kayos_theme') || 'dark',
+  accent: localStorage.getItem('kayos_accent') || 'blue',
   tab: 'home',
   vpnEngineTab: 'openvpn',
   authed: false,
@@ -58,6 +91,9 @@ const state = {
   sb: { installed: false, profiles: [], logs: [] },
   sbPings: {},
   bypass: null,
+  dns: { profile: 'auto', servers: [], vpn_override: false },
+  schedules: { devices: {}, led_night: { enabled: false, start: '23:00', end: '07:00' } },
+  schedModal: null,
   watchdog: { enabled: false, auto_failover: true, fails: 0, last_ok: 0, logs: [] },
   updateInfo: null,
   led: { mode: 'auto', color: '#007aff', brightness: 80, has_rgb: true },
@@ -116,15 +152,18 @@ function toast(msg, kind = 'ok') {
 }
 
 function applyThemeAndLang() {
+  const loc = AVAILABLE_LOCALES.find(l => l.code === state.lang);
   document.documentElement.lang = state.lang;
-  document.documentElement.dir = state.lang === 'fa' ? 'rtl' : 'ltr';
+  document.documentElement.dir = (loc && loc.dir) ? loc.dir : (state.lang === 'fa' ? 'rtl' : 'ltr');
   document.documentElement.setAttribute('data-theme', state.theme);
+  document.documentElement.setAttribute('data-accent', state.accent || 'blue');
   const bgCol = state.theme === 'light' ? '#e7ebf2' : '#0b0f18';
   document.documentElement.style.backgroundColor = bgCol;
   const metaTc = document.getElementById('meta-theme-color');
   if (metaTc) metaTc.setAttribute('content', bgCol);
   localStorage.setItem('kayos_lang', state.lang);
   localStorage.setItem('kayos_theme', state.theme);
+  localStorage.setItem('kayos_accent', state.accent || 'blue');
 }
 
 function fmtBytes(n) {
@@ -307,6 +346,7 @@ async function saveLayout() {
     return;
   }
   state.layout = normalizeLayout(state.layout);
+  state.layout.accent = state.accent || 'blue';
   try { localStorage.setItem('kayos_layout', JSON.stringify(state.layout)); } catch {}
   try {
     await api.call('uiLayoutSave', { layout: JSON.stringify(state.layout) });
@@ -319,7 +359,11 @@ async function syncLayoutFromRouter() {
   try {
     const res = await api.call('uiLayoutGet');
     if (res && res.layout) {
+      if (res.layout.accent && ACCENT_SWATCHES.some(a => a.id === res.layout.accent)) {
+        state.accent = res.layout.accent;
+      }
       state.layout = normalizeLayout(res.layout);
+      state.layout.accent = state.accent;
       try { localStorage.setItem('kayos_layout', JSON.stringify(state.layout)); } catch {}
     }
   } catch {}
@@ -425,13 +469,19 @@ async function refreshData(full = false) {
         state.selectedWifi.encryption = state.uplink.wwan.encryption || 'psk2';
       }
       state.wan = await api.call('wanGet');
+      const dn = await api.call('dnsGet').catch(() => null);
+      if (dn && dn.dns) state.dns = dn.dns;
     }
     if (full || state.tab === 'wifi' || state.tab === 'home') {
       state.wifi = await api.call('wifiGet');
     }
-    if (full || state.tab === 'devices' || (state.tab === 'home' && activeWidgets.includes('devices'))) {
-      const d = await api.call('devicesList');
-      state.devices = d.devices || [];
+    if (full || state.tab === 'devices' || (state.tab === 'home' && (activeWidgets.includes('devices') || activeWidgets.includes('led')))) {
+      if (full || state.tab === 'devices' || activeWidgets.includes('devices')) {
+        const d = await api.call('devicesList');
+        state.devices = d.devices || [];
+      }
+      const sc = await api.call('schedulesGet').catch(() => null);
+      if (sc && sc.schedules) state.schedules = sc.schedules;
     }
     if (full || state.tab === 'system' || state.wizard.open) {
       state.wan = await api.call('wanGet');
@@ -888,6 +938,19 @@ function renderHomeWidget(id, idx, total, ctx) {
           <input id="led-bright" class="range-slider" type="range" min="0" max="100" step="5" value="${led.brightness}" />
         </div>
       </div>
+      ${state.role !== 'member' ? `
+      <form id="led-sched-form" style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;">
+        <label class="row-gap" style="cursor:pointer;font-size:12px;">
+          <input id="led-sched-en" type="checkbox" ${state.schedules?.led_night?.enabled ? 'checked' : ''} style="accent-color:var(--blue);" />
+          <span>🌙 ${t('ledSchedTitle')}</span>
+        </label>
+        <div class="row-gap" style="gap:6px;">
+          <input id="led-sched-start" class="input mono" type="time" value="${esc(state.schedules?.led_night?.start || '23:00')}" style="width:98px;padding:5px 8px;font-size:12px;" />
+          <span class="muted">→</span>
+          <input id="led-sched-end" class="input mono" type="time" value="${esc(state.schedules?.led_night?.end || '07:00')}" style="width:98px;padding:5px 8px;font-size:12px;" />
+          <button type="submit" class="btn" style="padding:5px 10px;font-size:12px;">${t('ledSchedSave')}</button>
+        </div>
+      </form>` : ''}
     </section>`;
   }
 
@@ -1257,7 +1320,31 @@ function renderUplink() {
       <button type="submit" class="btn btn-primary">${t('saveWan')}</button>
       ${btnHint('hintWan', 'warn')}
     </form>
-  `}`;
+  `}
+
+  <form id="dns-profile-form" class="glass card" style="margin-top:14px;">
+    <div class="card-head">
+      <div>
+        <div class="card-title">🌐 ${t('dnsCardTitle')}</div>
+        <div class="card-sub">${t('dnsCardSub')}</div>
+      </div>
+      <span class="badge badge-blue mono">${esc((state.dns?.profile || 'auto').toUpperCase())}</span>
+    </div>
+    ${state.dns?.vpn_override ? `<div class="banner" style="padding:8px 12px;font-size:12px;"><span>🛡️ ${t('dnsVpnOverride')}</span></div>` : ''}
+    <div class="field">
+      <label>${t('dnsProfileLabel')}</label>
+      <select id="dns-profile-select" class="select">
+        ${DNS_PROFILES.map(p => `<option value="${p.id}" ${(state.dns?.profile || 'auto') === p.id ? 'selected' : ''}>${t(p.key)}</option>`).join('')}
+      </select>
+    </div>
+    <div id="dns-custom-wrap" class="field" style="display:${state.dns?.profile === 'custom' ? 'block' : 'none'};">
+      <label>DNS Servers (IPv4)</label>
+      <input id="dns-custom-servers" class="input mono" value="${esc((state.dns?.servers || []).join(' '))}" placeholder="${t('dnsCustomPh')}" />
+    </div>
+    <div>
+      <button type="submit" class="btn btn-primary">${t('dnsSaveBtn')}</button>
+    </div>
+  </form>`;
 }
 
 function renderVpn() {
@@ -1511,6 +1598,16 @@ function renderVpn() {
         <span>⚠️ ${t('bypassNeedDnsmasqFull')}</span>
       </div>` : ''}
 
+    <div class="field">
+      <label>${t('bypassCatsLabel')}</label>
+      <div class="pill-group" id="bypass-cats-group">
+        ${BYPASS_CATEGORIES.map(c => {
+          const active = (bp.categories || []).includes(c.id);
+          return `<button type="button" class="pill-toggle ${active ? 'active' : ''}" data-bypass-cat="${c.id}">${t(c.key)}</button>`;
+        }).join('')}
+      </div>
+    </div>
+
     <div class="row-gap">
       ${BYPASS_PRESETS.map(p => `<button type="button" class="btn" data-bypass-preset="${esc(p.url)}">${esc(p.label)}</button>`).join('')}
     </div>
@@ -1663,6 +1760,7 @@ function renderDevices() {
         ${state.devices.map(d => {
           const mode = d.vpn_mode || (d.paused ? 'paused' : (d.direct_bypass ? 'direct' : 'vpn'));
           const totalTraffic = (d.rx_bytes || 0) + (d.tx_bytes || 0);
+          const devSched = (state.schedules?.devices || {})[d.mac];
           return `
           <div class="list-row">
             <div class="row-gap" style="min-width:0;">
@@ -1675,6 +1773,7 @@ function renderDevices() {
                   </span>
                   ${totalTraffic > 0 ? `<span class="badge badge-muted mono">↓ ${fmtBytes(d.rx_bytes)} • ↑ ${fmtBytes(d.tx_bytes)}</span>` : ''}
                   ${d.pause_until ? `<span class="badge badge-muted mono">⏱ ${Math.max(1, Math.ceil((d.pause_until - Math.floor(Date.now()/1000)) / 60))}m</span>` : ''}
+                  ${devSched && devSched.enabled ? `<span class="badge badge-blue mono">📅 ${esc(devSched.start)}–${esc(devSched.end)}</span>` : ''}
                 </div>
                 <div class="card-sub mono">${esc(d.ip || '-')} • ${esc(d.mac)} • ${esc(d.band)}${d.signal !== null ? ` (${d.signal} dBm)` : ''}</div>
               </div>
@@ -1686,6 +1785,7 @@ function renderDevices() {
                 <button type="button" class="pill-btn ${mode === 'paused' ? 'active' : ''}" data-action="device-route:${esc(d.mac)}:paused">⏸ ${t('routePaused')}</button>
               </div>
               <button type="button" class="btn" data-action="device-timer" data-mac="${esc(d.mac)}" data-name="${esc(d.display_name)}">⏱ ${t('timerBtn')}</button>
+              <button type="button" class="btn" data-action="device-sched" data-mac="${esc(d.mac)}" data-name="${esc(d.display_name)}">📅 ${t('schedBtn')}</button>
               <button type="button" class="btn" data-action="device-rename" data-mac="${esc(d.mac)}" data-nick="${esc(d.nickname || d.display_name)}" data-paused="${d.paused ? '1' : '0'}">${t('rename')}</button>
               <button type="button" class="btn" data-action="device-wake:${esc(d.mac)}" title="Wake-on-LAN">⚡ ${t('wakeBtn')}</button>
             </div>
@@ -1727,16 +1827,22 @@ function renderSystem() {
         <div class="row-gap" style="justify-content:space-between;">
           <span class="muted" style="font-size:12px;">${t('languageLabel')}</span>
           <div class="pill-group">
-            <button type="button" class="pill-btn ${state.lang === 'fa' ? 'active' : ''}" data-lang="fa">فارسی</button>
-            <button type="button" class="pill-btn ${state.lang === 'en' ? 'active' : ''}" data-lang="en">English</button>
+            ${AVAILABLE_LOCALES.map(loc => `<button type="button" class="pill-btn ${state.lang === loc.code ? 'active' : ''}" data-lang="${loc.code}">${esc(loc.name)}</button>`).join('')}
           </div>
         </div>
+        <div class="card-sub" style="font-size:11px;margin-top:-4px;">${t('localeContribHint')}</div>
         <div class="row-gap" style="justify-content:space-between;">
           <span class="muted" style="font-size:12px;">${t('themeLabel')}</span>
           <button type="button" class="btn" data-action="toggle-theme">
             ${iconSvg(state.theme === 'dark' ? 'sun' : 'moon')}
             <span>${state.theme === 'dark' ? t('light') : t('dark')}</span>
           </button>
+        </div>
+        <div>
+          <div class="muted" style="font-size:12px;">${t('accentLabel')}</div>
+          <div class="accent-swatches">
+            ${ACCENT_SWATCHES.map(a => `<button type="button" class="accent-swatch ${state.accent === a.id ? 'active' : ''}" style="background:${a.color};" data-accent="${a.id}" title="${t(a.key)}" aria-label="${t(a.key)}"></button>`).join('')}
+          </div>
         </div>
       </div>
 
@@ -1895,6 +2001,47 @@ function renderModals() {
     </div>`;
   }
 
+  if (state.schedModal) {
+    const sm = state.schedModal;
+    const days = Array.isArray(sm.days) ? sm.days : [0, 1, 2, 3, 4, 5, 6];
+    html += `
+    <div class="modal-backdrop">
+      <form id="sched-device-form" class="modal-box">
+        <div>
+          <div class="card-title">📅 ${t('schedModalTitle')}</div>
+          <div class="card-sub">${esc(sm.name)} (${esc(sm.mac)}) — ${t('schedModalSub')}</div>
+        </div>
+        <label class="row-gap" style="cursor:pointer;font-size:13px;">
+          <input id="sched-dev-en" type="checkbox" ${sm.enabled ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--blue);" />
+          <span>${t('schedEnableLbl')}</span>
+        </label>
+        <div class="grid-2">
+          <div class="field">
+            <label>${t('schedStartLbl')}</label>
+            <input id="sched-dev-start" class="input mono" type="time" value="${esc(sm.start || '23:00')}" required />
+          </div>
+          <div class="field">
+            <label>${t('schedEndLbl')}</label>
+            <input id="sched-dev-end" class="input mono" type="time" value="${esc(sm.end || '07:00')}" required />
+          </div>
+        </div>
+        <div class="field">
+          <label>${t('schedDaysLbl')}</label>
+          <div class="pill-group" id="sched-days-group">
+            ${WEEK_DAYS.map(wd => `<button type="button" class="pill-toggle day-pill ${days.includes(wd.id) ? 'active' : ''}" data-sched-day="${wd.id}">${t(wd.key)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="row-gap" style="justify-content:space-between;">
+          <button type="button" class="btn btn-danger" data-action="sched-delete-device">${t('schedDeleteBtn')}</button>
+          <div class="row-gap">
+            <button type="button" class="btn" data-action="close-modal">${t('cancel')}</button>
+            <button type="submit" class="btn btn-primary">${t('schedSaveBtn')}</button>
+          </div>
+        </div>
+      </form>
+    </div>`;
+  }
+
   if (state.renameModal) {
     const m = state.renameModal;
     html += `
@@ -1908,6 +2055,47 @@ function renderModals() {
         <div class="row-gap" style="justify-content:flex-end;">
           <button type="button" class="btn" data-action="close-modal">${t('cancel')}</button>
           <button type="submit" class="btn btn-primary">${t('save')}</button>
+        </div>
+      </form>
+    </div>`;
+  }
+
+  if (state.schedModal) {
+    const sm = state.schedModal;
+    const days = Array.isArray(sm.days) ? sm.days : [0, 1, 2, 3, 4, 5, 6];
+    html += `
+    <div class="modal-backdrop">
+      <form id="sched-device-form" class="modal-box">
+        <div>
+          <div class="card-title">📅 ${t('schedModalTitle')}</div>
+          <div class="card-sub">${esc(sm.name)} (${esc(sm.mac)}) — ${t('schedModalSub')}</div>
+        </div>
+        <label class="row-gap" style="cursor:pointer;font-size:13px;">
+          <input id="sched-dev-en" type="checkbox" ${sm.enabled ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--blue);" />
+          <span>${t('schedEnableLbl')}</span>
+        </label>
+        <div class="grid-2">
+          <div class="field">
+            <label>${t('schedStartLbl')}</label>
+            <input id="sched-dev-start" class="input mono" type="time" value="${esc(sm.start || '23:00')}" required />
+          </div>
+          <div class="field">
+            <label>${t('schedEndLbl')}</label>
+            <input id="sched-dev-end" class="input mono" type="time" value="${esc(sm.end || '07:00')}" required />
+          </div>
+        </div>
+        <div class="field">
+          <label>${t('schedDaysLbl')}</label>
+          <div class="pill-group" id="sched-days-group">
+            ${WEEK_DAYS.map(wd => `<button type="button" class="pill-toggle day-pill ${days.includes(wd.id) ? 'active' : ''}" data-sched-day="${wd.id}">${t(wd.key)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="row-gap" style="justify-content:space-between;">
+          <button type="button" class="btn btn-danger" data-action="sched-delete-device">${t('schedDeleteBtn')}</button>
+          <div class="row-gap">
+            <button type="button" class="btn" data-action="close-modal">${t('cancel')}</button>
+            <button type="submit" class="btn btn-primary">${t('schedSaveBtn')}</button>
+          </div>
         </div>
       </form>
     </div>`;
@@ -2192,7 +2380,7 @@ function render() {
       <div class="brand-wrap">
         <img src="kayos/favicon.svg" alt="KayOS" style="width:42px;height:42px;border-radius:14px;box-shadow:0 8px 22px rgba(10,132,255,0.32);flex-shrink:0;" />
         <div style="min-width:0;">
-          <div class="brand-title">${t('brand')} ${isMember ? `<span class="badge badge-blue">👤 ${t('memberBadge')}</span>` : `<span class="badge badge-green">v1.3</span>`}</div>
+          <div class="brand-title">${t('brand')} ${isMember ? `<span class="badge badge-blue">👤 ${t('memberBadge')}</span>` : `<span class="badge badge-green">v1.4</span>`}</div>
           <div class="brand-sub">${isMember ? t('memberWelcome') : `${esc(sys.model || 'OpenWrt')} • ${esc(sys.hostname || 'KayOS')}`}</div>
         </div>
       </div>
@@ -2281,10 +2469,84 @@ function bindEvents() {
     };
   }
 
-  appEl.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => {
-    state.lang = b.dataset.lang;
+  appEl.querySelectorAll('[data-lang]').forEach(b => b.onclick = async () => {
+    const code = b.dataset.lang;
+    await loadLocalePack(code);
+    state.lang = code;
     render();
   });
+  appEl.querySelectorAll('[data-accent]').forEach(b => b.onclick = async () => {
+    state.accent = b.dataset.accent || 'blue';
+    applyThemeAndLang();
+    render();
+    await saveLayout();
+  });
+  appEl.querySelectorAll('[data-bypass-cat]').forEach(b => b.onclick = () => {
+    b.classList.toggle('active');
+  });
+  appEl.querySelectorAll('[data-sched-day]').forEach(b => b.onclick = () => {
+    b.classList.toggle('active');
+  });
+  const dnsSel = document.getElementById('dns-profile-select');
+  if (dnsSel) {
+    dnsSel.onchange = () => {
+      const wrap = document.getElementById('dns-custom-wrap');
+      if (wrap) wrap.style.display = dnsSel.value === 'custom' ? 'block' : 'none';
+    };
+  }
+  const dnsForm = document.getElementById('dns-profile-form');
+  if (dnsForm) {
+    dnsForm.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const profile = document.getElementById('dns-profile-select').value;
+        const servers = document.getElementById('dns-custom-servers')?.value || '';
+        const res = await api.call('dnsSave', { profile, servers });
+        if (!res.ok) throw new Error(res.error || 'Failed');
+        state.dns = res.dns;
+        toast(t('dnsSavedOk'));
+        render();
+      } catch (err) { toast(err.message, 'err'); }
+    };
+  }
+  const ledSchedForm = document.getElementById('led-sched-form');
+  if (ledSchedForm) {
+    ledSchedForm.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api.call('scheduleSaveLed', {
+          enabled: !!document.getElementById('led-sched-en')?.checked,
+          start: document.getElementById('led-sched-start')?.value || '23:00',
+          end: document.getElementById('led-sched-end')?.value || '07:00'
+        });
+        if (!res.ok) throw new Error(res.error || 'Failed');
+        state.schedules = res.schedules;
+        toast(t('schedSavedOk'));
+        render();
+      } catch (err) { toast(err.message, 'err'); }
+    };
+  }
+  const schedDevForm = document.getElementById('sched-device-form');
+  if (schedDevForm && state.schedModal) {
+    schedDevForm.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const days = Array.from(appEl.querySelectorAll('#sched-days-group [data-sched-day].active')).map(el => el.dataset.schedDay);
+        const res = await api.call('scheduleSaveDevice', {
+          mac: state.schedModal.mac,
+          enabled: !!document.getElementById('sched-dev-en')?.checked,
+          start: document.getElementById('sched-dev-start')?.value || '23:00',
+          end: document.getElementById('sched-dev-end')?.value || '07:00',
+          days: days.join(',')
+        });
+        if (!res.ok) throw new Error(res.error || 'Failed');
+        state.schedules = res.schedules;
+        state.schedModal = null;
+        toast(t('schedSavedOk'));
+        render();
+      } catch (err) { toast(err.message, 'err'); }
+    };
+  }
   appEl.querySelectorAll('[data-set-theme]').forEach(b => b.onclick = () => {
     state.theme = b.dataset.setTheme;
     render();
@@ -2542,10 +2804,12 @@ function bindEvents() {
     bypassForm.onsubmit = async (e) => {
       e.preventDefault();
       try {
+        const cats = Array.from(appEl.querySelectorAll('#bypass-cats-group [data-bypass-cat].active')).map(el => el.dataset.bypassCat);
         const res = await api.call('bypassSave', {
           enabled: document.getElementById('bypass-enabled').checked,
           url: document.getElementById('bypass-url').value,
-          custom_text: document.getElementById('bypass-custom').value
+          custom_text: document.getElementById('bypass-custom').value,
+          categories: cats.join(',')
         });
         if (!res.ok) throw new Error(res.error || 'Failed');
         state.bypass = res.bypass;
@@ -2867,6 +3131,7 @@ function bindEvents() {
           state.editAuthModal = null;
           state.renameModal = null;
           state.timerModal = null;
+          state.schedModal = null;
           state.qrModal = null;
           state.bugModal.open = false;
           state.donateModal = false;
@@ -2931,6 +3196,26 @@ function bindEvents() {
         } else if (act === 'device-timer') {
           state.timerModal = { mac: el.dataset.mac, name: el.dataset.name };
           render();
+        } else if (act === 'device-sched') {
+          const mac = el.dataset.mac;
+          const existing = (state.schedules?.devices || {})[mac];
+          state.schedModal = {
+            mac,
+            name: el.dataset.name,
+            enabled: existing ? !!existing.enabled : true,
+            start: existing?.start || '23:00',
+            end: existing?.end || '07:00',
+            days: existing?.days || [0, 1, 2, 3, 4, 5, 6]
+          };
+          render();
+        } else if (act === 'sched-delete-device') {
+          if (state.schedModal) {
+            const res = await api.call('scheduleDeleteDevice', { mac: state.schedModal.mac });
+            if (res?.schedules) state.schedules = res.schedules;
+            state.schedModal = null;
+            toast(t('schedDeletedOk'));
+            render();
+          }
         } else if (act === 'wg-connect') {
           await api.call('wgConnect', { id: el.dataset.id });
           toast(t('vpnConnecting'));
@@ -3361,6 +3646,8 @@ async function boot() {
     render();
   });
 
+  await loadLocalePack(state.lang);
+
   try {
     state.probe = await api.probe();
   } catch (e) {
@@ -3400,7 +3687,7 @@ async function boot() {
   setInterval(() => {
     const active = document.activeElement;
     const isEditing = active && (active.tagName === 'INPUT' || active.tagName === 'SELECT' || active.tagName === 'TEXTAREA');
-    if (state.authed && !isEditing && !state.editAuthModal && !state.renameModal && !state.wizard.open && !state.editHome && !state.widgetGalleryOpen && !state.weatherEditOpen) {
+    if (state.authed && !isEditing && !state.editAuthModal && !state.renameModal && !state.timerModal && !state.schedModal && !state.wizard.open && !state.editHome && !state.widgetGalleryOpen && !state.weatherEditOpen) {
       refreshData(false);
     }
   }, 4000);

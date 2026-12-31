@@ -363,7 +363,56 @@ export const STRINGS = {
     updateInstallBtn: 'نصب خودکار آپدیت',
     updateUpToDate: 'روی آخرین نسخه هستی ✅',
     updateAvailable: 'نسخه جدید موجود است!',
-    updateStarting: 'در حال دانلود و نصب آپدیت... تا ۱۵ ثانیه دیگر صفحه را رفرش کن.'
+    updateStarting: 'در حال دانلود و نصب آپدیت... تا ۱۵ ثانیه دیگر صفحه را رفرش کن.',
+    dnsCardTitle: 'پروفایل‌های هوشمند DNS',
+    dnsCardSub: 'تغییر یک‌کلیکه DNS کل شبکه (Cloudflare، گوگل، شکن، الکترو، 403، رادار یا دلخواه) — سازگار با Zero-DNS-Leak.',
+    dnsProfileLabel: 'انتخاب پروفایل DNS',
+    dnsCustomPh: 'مثلاً 1.1.1.1 9.9.9.9',
+    dnsSaveBtn: 'اعمال پروفایل DNS',
+    dnsSavedOk: 'پروفایل DNS با موفقیت اعمال شد!',
+    dnsVpnOverride: 'الان VPN روشن است؛ Zero-DNS-Leak فعال است و بعد از قطع VPN این پروفایل خودکار اعمال می‌شود.',
+    dnsAuto: 'خودکار (ISP)',
+    dnsCloudflare: 'Cloudflare (1.1.1.1)',
+    dnsGoogle: 'Google (8.8.8.8)',
+    dnsQuad9: 'Quad9 (امنیتی)',
+    dnsShecan: 'شکن (تحریم‌شکن)',
+    dnsElectro: 'الکترو (گیم و تحریم‌شکن)',
+    dns403: '403.online (تحریم‌شکن)',
+    dnsRadar: 'رادار گیم (کاهش پینگ)',
+    dnsCustom: 'دلخواه (Custom)',
+    bypassCatsLabel: 'دسته‌بندی‌های سریع Bypass (تک‌کلیک)',
+    bypassCatBanking: '🏦 بانکی و شاپرک',
+    bypassCatStreaming: '🎬 روزمره و استریم ایران',
+    bypassCatGaming: '🎮 گیمینگ (پینگ پایین مستقیم)',
+    schedBtn: 'برنامه‌ریزی',
+    schedModalTitle: 'برنامه قطع تکرارشونده (ساعت خواب / تمرکز)',
+    schedModalSub: 'در روزها و ساعت‌های انتخابی، اینترنت این دستگاه خودکار قطع و دوباره وصل می‌شود.',
+    schedEnableLbl: 'فعال بودن برنامه تکرارشونده',
+    schedStartLbl: 'ساعت شروع قطع',
+    schedEndLbl: 'ساعت وصل مجدد',
+    schedDaysLbl: 'روزهای هفته',
+    schedSaveBtn: 'ذخیره برنامه',
+    schedDeleteBtn: 'حذف برنامه',
+    schedSavedOk: 'برنامه تکرارشونده ذخیره شد!',
+    schedDeletedOk: 'برنامه حذف شد',
+    schedActiveBadge: 'برنامه‌ریزی‌شده',
+    ledSchedTitle: 'زمان‌بندی خودکار حالت شب چراغ',
+    ledSchedEnable: 'خودکار',
+    ledSchedSave: 'ذخیره',
+    daySun: 'یکش',
+    dayMon: 'دوش',
+    dayTue: 'سه‌ش',
+    dayWed: 'چهار',
+    dayThu: 'پنج',
+    dayFri: 'جمعه',
+    daySat: 'شنبه',
+    accentLabel: 'رنگ تم (Accent Color)',
+    accentBlue: 'آبی',
+    accentPurple: 'بنفش',
+    accentGreen: 'سبز',
+    accentOrange: 'نارنجی',
+    accentRose: 'رز',
+    localeContribHint: 'زبان‌های بیشتر؟ فایل JSON در پوشه locales اضافه کن (CONTRIBUTING.md).'
   },
   en: {
     brand: 'KayOS',
@@ -729,6 +778,76 @@ export const STRINGS = {
     updateInstallBtn: 'Install Update Now',
     updateUpToDate: 'You are up to date ✅',
     updateAvailable: 'Update available!',
-    updateStarting: 'Updating KayOS in background... refresh in ~15 seconds.'
+    updateStarting: 'Updating KayOS in background... refresh in ~15 seconds.',
+    dnsCardTitle: 'Smart DNS Profiles',
+    dnsCardSub: '1-tap network-wide DNS switcher (Cloudflare, Google, Quad9, Shecan, Electro, 403, Radar or Custom) — Zero-DNS-Leak aware.',
+    dnsProfileLabel: 'DNS Profile',
+    dnsCustomPh: 'e.g. 1.1.1.1 9.9.9.9',
+    dnsSaveBtn: 'Apply DNS Profile',
+    dnsSavedOk: 'DNS profile applied!',
+    dnsVpnOverride: 'VPN is currently active (Zero-DNS-Leak takes priority); your profile will auto-apply when VPN disconnects.',
+    dnsAuto: 'Auto (ISP)',
+    dnsCloudflare: 'Cloudflare (1.1.1.1)',
+    dnsGoogle: 'Google (8.8.8.8)',
+    dnsQuad9: 'Quad9 (Security)',
+    dnsShecan: 'Shecan (Sanction Bypass)',
+    dnsElectro: 'Electro (Gaming & Bypass)',
+    dns403: '403.online (Sanction Bypass)',
+    dnsRadar: 'Radar Game (Low Ping)',
+    dnsCustom: 'Custom DNS',
+    bypassCatsLabel: 'Quick Bypass Categories (1-Tap)',
+    bypassCatBanking: '🏦 Iran Banking',
+    bypassCatStreaming: '🎬 Daily & Streaming',
+    bypassCatGaming: '🎮 Gaming Direct (Low Ping)',
+    schedBtn: 'Schedule',
+    schedModalTitle: 'Recurring Pause Schedule',
+    schedModalSub: 'Automatically pause & resume this device’s internet on selected days and hours.',
+    schedEnableLbl: 'Enable recurring schedule',
+    schedStartLbl: 'Pause from',
+    schedEndLbl: 'Resume at',
+    schedDaysLbl: 'Days of week',
+    schedSaveBtn: 'Save Schedule',
+    schedDeleteBtn: 'Remove Schedule',
+    schedSavedOk: 'Recurring schedule saved!',
+    schedDeletedOk: 'Schedule removed',
+    schedActiveBadge: 'Scheduled',
+    ledSchedTitle: 'Auto LED Night Schedule',
+    ledSchedEnable: 'Auto',
+    ledSchedSave: 'Save',
+    daySun: 'Sun',
+    dayMon: 'Mon',
+    dayTue: 'Tue',
+    dayWed: 'Wed',
+    dayThu: 'Thu',
+    dayFri: 'Fri',
+    daySat: 'Sat',
+    accentLabel: 'Accent Color',
+    accentBlue: 'Blue',
+    accentPurple: 'Purple',
+    accentGreen: 'Green',
+    accentOrange: 'Orange',
+    accentRose: 'Rose',
+    localeContribHint: 'Want your language? Add a JSON pack in locales/ (see CONTRIBUTING.md).'
   }
 };
+
+export const AVAILABLE_LOCALES = [
+  { code: 'fa', name: 'فارسی', dir: 'rtl', builtin: true },
+  { code: 'en', name: 'English', dir: 'ltr', builtin: true },
+  { code: 'tr', name: 'Türkçe', dir: 'ltr', external: true }
+];
+
+export async function loadLocalePack(code) {
+  if (!code || code === 'fa' || code === 'en') return true;
+  if (STRINGS[code]) return true;
+  try {
+    const res = await fetch(`kayos/locales/${encodeURIComponent(code)}.json`, { cache: 'no-cache' });
+    if (!res.ok) return false;
+    const pack = await res.json();
+    if (pack && typeof pack === 'object') {
+      STRINGS[code] = Object.assign({}, STRINGS.en, pack);
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}

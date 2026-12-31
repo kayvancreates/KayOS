@@ -10,10 +10,14 @@
   <meta name="apple-mobile-web-app-title" content="KayOS" />
   <script>
     (function () {
-      var th = 'dark';
-      try { th = localStorage.getItem('kayos_theme') || 'dark'; } catch (e) {}
+      var th = 'dark', ac = 'blue';
+      try {
+        th = localStorage.getItem('kayos_theme') || 'dark';
+        ac = localStorage.getItem('kayos_accent') || 'blue';
+      } catch (e) {}
       var bg = th === 'light' ? '#e7ebf2' : '#0b0f18';
       document.documentElement.setAttribute('data-theme', th);
+      document.documentElement.setAttribute('data-accent', ac);
       document.documentElement.style.backgroundColor = bg;
       var m = document.getElementById('meta-theme-color');
       if (m) m.setAttribute('content', bg);

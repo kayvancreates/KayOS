@@ -71,13 +71,14 @@ Most router dashboards are built as once-a-year setup pages you dread opening. *
 - **OpenVPN:** Drag & drop `.ovpn` files directly into the browser, store credentials securely (`chmod 600`), toggle Kill Switch, and inspect live tunnel logs.
 - **WireGuard:** Drop `.conf` files and connect with kernel-level performance.
 - **V2Ray / Sing-box:** Import `vless://`, `vmess://`, `trojan://`, `ss://`, `hy2://` links or subscription URLs with per-node latency ping testing.
-- **Smart Kernel Bypass (`nftables` + `bootmortis` Domains):** Route local/Iranian CIDRs (`Chocolate4U`, `ipverse`) AND Iran-hosted domains (`bootmortis/iran-hosted-domains` via `dnsmasq-full` `nftset`) directly outside the VPN tunnel — compatible with Kill Switch, plus **automatic Zero-DNS-Leak protection** across all 3 VPN engines.
+- **Smart Kernel Bypass (`nftables` + `bootmortis` Domains + Quick Categories):** Route local/Iranian CIDRs (`Chocolate4U`, `ipverse`), Iran-hosted domains (`bootmortis/iran-hosted-domains` via `dnsmasq-full` `nftset`), and **1-tap Bypass Categories** (Iran Banking, Daily & Streaming, Gaming Direct Low-Ping) directly outside the VPN tunnel — compatible with Kill Switch, plus **automatic Zero-DNS-Leak protection** across all 3 VPN engines.
+- **Smart DNS Profiles:** 1-tap network-wide DNS switcher (`Auto`, `Cloudflare`, `Google`, `Quad9`, `Shecan`, `Electro`, `403.online`, `Radar Game`, or `Custom IPv4`) that integrates cleanly with Zero-DNS-Leak.
 - **Toggleable Smart VPN Watchdog & Auto-Failover:** Optional background health monitor (OFF by default) that auto-reconnects or fails over to your next VPN profile if a tunnel stalls.
 - **Dual Internet Uplink:** Switch cleanly between **Ethernet WAN** (DHCP / PPPoE / Static / Custom DNS) and **Wi-Fi Uplink / Hotspot Repeater** (scan nearby 2.4 GHz & 5 GHz networks or tether from your phone).
-- **Per-Device VPN Routing, Live Traffic Stats & Wake-on-LAN:** Set every device to **`VPN`**, **`Direct (Bypass)`**, or **`Paused`** (with bedtime timers), track daily RX/TX usage per device via `nftables`, and wake LAN PCs with 1-tap WoL.
+- **Per-Device VPN Routing, Recurring Schedules, Live Traffic Stats & Wake-on-LAN:** Set every device to **`VPN`**, **`Direct (Bypass)`**, or **`Paused`**, configure **recurring daily/weekly schedules** (per-device bedtime/focus + auto LED Night Mode), track daily RX/TX usage per device via `nftables`, and wake LAN PCs with 1-tap WoL.
 - **1-Click Backup/Restore & Self-Updater:** Export/restore all KayOS settings in a compact `.tar.gz` archive and update KayOS straight from GitHub inside the System tab.
 - **Advanced KayOS (Themed LuCI):** Need low-level OpenWrt controls? Open `/cgi-bin/luci/` — fully preserved and restyled in matching KayOS Glass.
-- **Real-Time Bilingual & Themes:** Instant **English (LTR) ↔ Persian (RTL)** mirroring with self-hosted **Vazirmatn** variable font, plus 1-tap **Dark / Light** mode.
+- **Custom Accent Colors, Themes & Modular Community Locales:** Instant **English (LTR) ↔ Persian (RTL) ↔ Turkish** switching with self-hosted **Vazirmatn** variable font, **5 curated Accent Colors**, 1-tap **Dark / Light** mode, and plug-in JSON locale packs (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ---
 

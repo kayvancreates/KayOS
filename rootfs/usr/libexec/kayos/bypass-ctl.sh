@@ -6,6 +6,7 @@ BYPASS_DIR="/etc/kayos/bypass"
 GIT_CIDRS="$BYPASS_DIR/git-cidrs.txt"
 GIT_DOMAINS="$BYPASS_DIR/git-domains.txt"
 DIRECT_MACS="$BYPASS_DIR/direct-macs.txt"
+CATEGORIES_FILE="$BYPASS_DIR/categories.txt"
 CUSTOM_FILE="$BYPASS_DIR/custom.txt"
 DEFAULT_URL="https://raw.githubusercontent.com/Chocolate4U/Iran-clash-rules/release/ircidr.txt"
 DNSMASQ_CONF_DIR="$(uci -q get dhcp.@dnsmasq[0].confdir || echo /tmp/dnsmasq.d)"
@@ -83,8 +84,29 @@ apply_rules() {
 		[ -s "$tmp_macs" ] && has_direct_macs=1
 	fi
 
+	has_categories=0
+	tmp_cat_doms="/tmp/kayos-bypass-catdoms.tmp"
+	: > "$tmp_cat_doms"
+	if [ "$BYPASS_ENABLED" = "1" ] && [ -s "$CATEGORIES_FILE" ]; then
+		for cat_id in $(tr ',' ' ' < "$CATEGORIES_FILE"); do
+			case "$cat_id" in
+				banking)
+					printf '%s\n' shaparak.ir bmi.ir bankmellat.ir bsi.ir tejaratbank.ir samanbank.ir sb24.ir blubank.com blubank.ir bpi.ir refah-bank.ir banksepah.ir parsian-bank.ir zarinpal.com idpay.ir >> "$tmp_cat_doms"
+					;;
+				streaming)
+					printf '%s\n' digikala.com snapp.ir snappfood.ir tapsi.ir aparat.com filimo.com namava.ir telewebion.com divar.ir torob.com nobitex.ir balad.ir neshan.org >> "$tmp_cat_doms"
+					;;
+				gaming)
+					printf '%s\n' playstation.net playstation.com xboxlive.com steampowered.com steamcommunity.com epicgames.com riotgames.com battle.net >> "$tmp_cat_doms"
+					;;
+			esac
+		done
+		sort -u "$tmp_cat_doms" -o "$tmp_cat_doms"
+		[ -s "$tmp_cat_doms" ] && has_categories=1
+	fi
+
 	if [ "$BYPASS_ENABLED" != "1" ] && [ "$has_direct_macs" != "1" ]; then
-		rm -f "$tmp_macs"
+		rm -f "$tmp_macs" "$tmp_cat_doms"
 		remove_fw_allow
 		remove_dnsmasq_domains
 		return 0
@@ -161,8 +183,8 @@ apply_rules() {
 
 	sort -u "$tmp_list" -o "$tmp_list"
 	count="$(wc -l < "$tmp_list" | tr -d ' ')"
-	if [ "$count" -eq 0 ] && [ "$has_direct_macs" != "1" ]; then
-		rm -f "$tmp_list" "$tmp_macs"
+	if [ "$count" -eq 0 ] && [ "$has_direct_macs" != "1" ] && [ "$has_categories" != "1" ]; then
+		rm -f "$tmp_list" "$tmp_macs" "$tmp_cat_doms"
 		return 0
 	fi
 
@@ -205,10 +227,15 @@ apply_rules() {
 	nft -f "$nft_file"
 	rm -f "$nft_file" "$tmp_list" "$tmp_macs"
 
-	# Populate dnsmasq-full nftset rules for Iran-hosted domains when global bypass is enabled
-	if [ "$BYPASS_ENABLED" = "1" ] && has_dnsmasq_nftset && [ -s "$GIT_DOMAINS" ]; then
+	# Populate dnsmasq-full nftset rules for Iran-hosted domains & active category domains
+	if [ "$BYPASS_ENABLED" = "1" ] && has_dnsmasq_nftset && { [ -s "$GIT_DOMAINS" ] || [ "$has_categories" = "1" ]; }; then
 		mkdir -p "$DNSMASQ_CONF_DIR"
 		tmp_dns="/tmp/kayos-bypass-domains.tmp"
+		tmp_all_doms="/tmp/kayos-bypass-alldoms.tmp"
+		: > "$tmp_all_doms"
+		[ -s "$GIT_DOMAINS" ] && cat "$GIT_DOMAINS" >> "$tmp_all_doms"
+		[ -s "$tmp_cat_doms" ] && cat "$tmp_cat_doms" >> "$tmp_all_doms"
+		sort -u "$tmp_all_doms" -o "$tmp_all_doms"
 		{
 			echo "nftset=/ir/4#inet#kayos_bypass#bypass_dyn_v4"
 			awk '
@@ -224,13 +251,15 @@ apply_rules() {
 				END {
 					if (n > 0) print "nftset=" line "/4#inet#kayos_bypass#bypass_dyn_v4"
 				}
-			' "$GIT_DOMAINS"
+			' "$tmp_all_doms"
 		} > "$tmp_dns"
+		rm -f "$tmp_all_doms"
 		mv "$tmp_dns" "$DNSMASQ_BYPASS_CONF"
 		/etc/init.d/dnsmasq reload >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 	elif [ -f "$DNSMASQ_BYPASS_CONF" ]; then
 		rm -f "$DNSMASQ_BYPASS_CONF"
 	fi
+	rm -f "$tmp_cat_doms"
 }
 
 update_list() {

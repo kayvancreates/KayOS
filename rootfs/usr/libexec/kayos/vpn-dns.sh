@@ -16,6 +16,10 @@ enable_vpn_dns() {
 }
 
 disable_vpn_dns() {
+	if [ -x /usr/libexec/kayos/dns-ctl.sh ] && [ -f /etc/kayos/dns.json ]; then
+		/usr/libexec/kayos/dns-ctl.sh apply >/dev/null 2>&1 || true
+		return 0
+	fi
 	uci -q delete dhcp.@dnsmasq[0].noresolv || true
 	uci -q delete dhcp.@dnsmasq[0].server || true
 	uci commit dhcp
