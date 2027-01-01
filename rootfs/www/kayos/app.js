@@ -1,4 +1,4 @@
-import { STRINGS, AVAILABLE_LOCALES, loadLocalePack } from './i18n.js';
+import { STRINGS, AVAILABLE_LOCALES, loadLocalePack, detectLang } from './i18n.js';
 import * as api from './api.js';
 import { renderQrSvg, wifiQrString } from './qr.js';
 import {
@@ -65,7 +65,7 @@ const WEEK_DAYS = [
 ];
 
 const state = {
-  lang: localStorage.getItem('kayos_lang') || 'fa',
+  lang: localStorage.getItem('kayos_lang') || detectLang(),
   theme: localStorage.getItem('kayos_theme') || 'dark',
   accent: localStorage.getItem('kayos_accent') || 'blue',
   tab: 'home',
@@ -230,6 +230,11 @@ function eyeBtn(id) {
   return `<button type="button" class="eye-btn" data-eye="${id}" aria-pressed="${shown}" aria-label="${label}" title="${label}">${iconSvg(shown ? 'eyeOff' : 'eye')}</button>`;
 }
 
+function langSelect() {
+  const label = esc(t('languageLabel'));
+  return `<select class="select lang-select" aria-label="${label}" title="${label}">${AVAILABLE_LOCALES.map(l => `<option value="${l.code}" ${state.lang === l.code ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`;
+}
+
 // Small tinted icon in front of a card title
 function titleIcon(name) {
   return `<span class="title-icon" aria-hidden="true">${iconSvg(name)}</span>`;
@@ -252,7 +257,7 @@ function showTooltip(btn) {
   btn.classList.add('active');
 
   tipEl.textContent = t(key);
-  tipEl.dir = state.lang === 'fa' ? 'rtl' : 'ltr';
+  tipEl.dir = document.documentElement.dir;
   tipEl.setAttribute('aria-hidden', 'false');
   tipEl.classList.add('visible');
 
@@ -611,10 +616,7 @@ function renderLogin() {
 
       <button type="submit" class="btn btn-primary btn-lg">${t('loginBtn')}</button>
 
-      <div class="pill-group login-lang">
-        <button type="button" class="pill-btn ${state.lang === 'fa' ? 'active' : ''}" data-lang="fa">فارسی</button>
-        <button type="button" class="pill-btn ${state.lang === 'en' ? 'active' : ''}" data-lang="en">English</button>
-      </div>
+      <div class="login-lang">${langSelect()}</div>
     </form>
   </div>`;
 }
@@ -809,14 +811,14 @@ function renderHomeWidget(id, idx, total, ctx) {
   if (id === 'weather') {
     const w = state.weatherData;
     const wCfg = getActiveLayout().weather || DEFAULT_LAYOUT.weather;
-    const info = w && w.ok ? wmoInfo(w.code, state.lang) : null;
+    const info = w && w.ok ? wmoInfo(w.code) : null;
     return `
     <section class="glass widget-card editable-item" ${editAttrs}>
       ${ctrl}
       <div class="card-head">
         <div>
           <div class="card-title">${titleIcon('sunCloud')} ${t('wWeather')} • ${esc(wCfg.city)}</div>
-          <div class="card-sub">${info ? esc(info.label) : (state.weatherLoading ? '...' : t('weatherOffline'))}</div>
+          <div class="card-sub">${info ? esc(t(info.key)) : (state.weatherLoading ? '...' : t('weatherOffline'))}</div>
         </div>
         <div class="row-gap">
           <button type="button" class="btn btn-sm" data-action="weather-city-toggle">✎ ${t('weatherChangeCity')}</button>
@@ -1895,9 +1897,7 @@ function renderSystem() {
         <div class="card-title">${t('appearanceTitle')}</div>
         <div class="row-gap" style="justify-content:space-between;">
           <span class="muted" style="font-size:12px;">${t('languageLabel')}</span>
-          <div class="pill-group">
-            ${AVAILABLE_LOCALES.map(loc => `<button type="button" class="pill-btn ${state.lang === loc.code ? 'active' : ''}" data-lang="${loc.code}">${esc(loc.name)}</button>`).join('')}
-          </div>
+          ${langSelect()}
         </div>
         <div class="card-sub">${t('localeContribHint')}</div>
         <div class="row-gap" style="justify-content:space-between;">
@@ -2455,7 +2455,7 @@ function render(background = false) {
       </div>
 
       <div class="topbar-actions">
-        ${isMember ? `<button type="button" class="icon-circle-btn" style="font-size:11px;font-weight:700;" data-lang="${state.lang === 'fa' ? 'en' : 'fa'}">${state.lang === 'fa' ? 'EN' : 'فا'}</button>` : ''}
+        ${isMember ? langSelect() : ''}
         <button type="button" class="icon-circle-btn" data-action="toggle-theme" title="${esc(t('switchThemeTip'))}">${iconSvg(state.theme === 'dark' ? 'sun' : 'moon')}</button>
         ${!isMember ? `<button type="button" class="btn" data-action="open-wizard">✦ ${t('setupWizard')}</button>` : ''}
         <button type="button" class="btn" data-action="logout">${t('logout')}</button>
@@ -2464,7 +2464,7 @@ function render(background = false) {
 
     ${api.isDemoMode() ? `
       <div class="banner" style="background:var(--blue-soft);border-color:rgba(0,122,255,0.35);">
-        <span>✨ <strong>KayOS Live Demo</strong> — ${state.lang === 'fa' ? 'دموی تعاملی بدون نیاز به روتر (برای تست حالت کاربر عادی، خروج بزن!)' : 'Interactive demo (no router needed — click Sign Out to try Standard User Mode!)'}</span>
+        <span>✨ <strong>KayOS Live Demo</strong> — ${t('demoBanner')}</span>
         <a class="btn btn-primary" style="padding:5px 12px;font-size:12px;" href="https://github.com/kayvancreates/KayOS" target="_blank" rel="noopener">GitHub ★</a>
       </div>
     ` : ''}
@@ -2625,9 +2625,13 @@ function bindEvents() {
     b.outerHTML = eyeBtn(id);
     bindEvents();
   });
-  appEl.querySelectorAll('[data-lang]').forEach(b => b.onclick = async () => {
-    const code = b.dataset.lang;
-    await loadLocalePack(code);
+  appEl.querySelectorAll('.lang-select').forEach(el => el.onchange = async () => {
+    const code = el.value;
+    if (!await loadLocalePack(code)) {
+      el.value = state.lang;
+      toast(t('actionFailed'), 'err');
+      return;
+    }
     state.lang = code;
     render();
   });
@@ -3645,7 +3649,7 @@ function bindEvents() {
           state.updateInfo = await api.call('systemCheckUpdate');
           render();
         } else if (act === 'demo-luci-info') {
-          toast(state.lang === 'fa' ? 'بخش Advanced KayOS (LuCI) روی روتر واقعی OpenWrt در دسترس است' : 'Advanced KayOS (LuCI) is available on a real OpenWrt router');
+          toast(t('demoLuciNote'));
         } else if (act === 'do-update') {
           const res = await api.call('systemDoUpdate');
           if (!res.ok) throw new Error(res.error || 'Update failed');

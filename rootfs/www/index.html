@@ -21,6 +21,13 @@
       document.documentElement.style.backgroundColor = bg;
       var m = document.getElementById('meta-theme-color');
       if (m) m.setAttribute('content', bg);
+      try {
+        var lg = localStorage.getItem('kayos_lang');
+        if (lg) {
+          document.documentElement.lang = lg;
+          document.documentElement.dir = (lg === 'fa' || lg === 'ar') ? 'rtl' : 'ltr';
+        }
+      } catch (e) {}
     })();
   </script>
   <link rel="manifest" href="/manifest.webmanifest?v=2" />

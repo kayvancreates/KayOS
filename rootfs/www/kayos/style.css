@@ -1503,6 +1503,7 @@ input[type="checkbox"]:checked::before { transform: translateX(20px); }
 .login-head .brand-text { flex: 1; }
 .login-card .pill-group-fill .pill-btn { padding: 9px 12px; font-size: 13px; }
 .login-lang { align-self: center; }
+.lang-select { width: auto; min-width: 128px; }
 
 /* Devices */
 .device-row {

@@ -412,7 +412,19 @@ export const STRINGS = {
     accentGreen: 'سبز',
     accentOrange: 'نارنجی',
     accentRose: 'رز',
-    localeContribHint: 'زبان‌های بیشتر؟ فایل JSON در پوشه locales اضافه کن (CONTRIBUTING.md).'
+    localeContribHint: 'زبان‌های بیشتر؟ فایل JSON در پوشه locales اضافه کن (CONTRIBUTING.md).',
+    wmoClear: 'آفتابی و صاف',
+    wmoMainlyClear: 'بیشتر صاف',
+    wmoPartlyCloudy: 'نیمه‌ابری',
+    wmoOvercast: 'ابری',
+    wmoFog: 'مه‌آلود',
+    wmoDrizzle: 'نم‌نم باران',
+    wmoRain: 'بارانی',
+    wmoSnow: 'برفی',
+    wmoThunder: 'رعدوبرق',
+    wmoFair: 'معمولی',
+    demoBanner: 'دموی تعاملی بدون نیاز به روتر (برای تست حالت کاربر عادی، خروج بزن!)',
+    demoLuciNote: 'بخش Advanced KayOS (LuCI) روی روتر واقعی OpenWrt در دسترس است'
   },
   en: {
     brand: 'KayOS',
@@ -827,15 +839,43 @@ export const STRINGS = {
     accentGreen: 'Green',
     accentOrange: 'Orange',
     accentRose: 'Rose',
-    localeContribHint: 'Want your language? Add a JSON pack in locales/ (see CONTRIBUTING.md).'
+    localeContribHint: 'Want your language? Add a JSON pack in locales/ (see CONTRIBUTING.md).',
+    wmoClear: 'Clear Sky',
+    wmoMainlyClear: 'Mainly Clear',
+    wmoPartlyCloudy: 'Partly Cloudy',
+    wmoOvercast: 'Overcast',
+    wmoFog: 'Foggy',
+    wmoDrizzle: 'Drizzle',
+    wmoRain: 'Rain',
+    wmoSnow: 'Snow',
+    wmoThunder: 'Thunderstorm',
+    wmoFair: 'Fair',
+    demoBanner: 'Interactive demo (no router needed — click Sign Out to try Standard User Mode!)',
+    demoLuciNote: 'Advanced KayOS (LuCI) is available on a real OpenWrt router'
   }
 };
 
 export const AVAILABLE_LOCALES = [
   { code: 'fa', name: 'فارسی', dir: 'rtl', builtin: true },
   { code: 'en', name: 'English', dir: 'ltr', builtin: true },
-  { code: 'tr', name: 'Türkçe', dir: 'ltr', external: true }
+  { code: 'ar', name: 'العربية', dir: 'rtl', external: true },
+  { code: 'de', name: 'Deutsch', dir: 'ltr', external: true },
+  { code: 'es', name: 'Español', dir: 'ltr', external: true },
+  { code: 'fr', name: 'Français', dir: 'ltr', external: true },
+  { code: 'ru', name: 'Русский', dir: 'ltr', external: true },
+  { code: 'tr', name: 'Türkçe', dir: 'ltr', external: true },
+  { code: 'zh', name: '简体中文', dir: 'ltr', external: true }
 ];
+
+// First visit: follow the browser language when KayOS speaks it, otherwise English
+export function detectLang() {
+  const wanted = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''];
+  for (const w of wanted) {
+    const code = String(w).toLowerCase().split('-')[0];
+    if (AVAILABLE_LOCALES.some(l => l.code === code)) return code;
+  }
+  return 'en';
+}
 
 export async function loadLocalePack(code) {
   if (!code || code === 'fa' || code === 'en') return true;

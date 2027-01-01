@@ -69,8 +69,9 @@ export function getClockParts(lang = 'fa', now = new Date()) {
       dateStr = new Intl.DateTimeFormat('fa-IR-u-ca-persian', { day: 'numeric', month: 'long', year: 'numeric' }).format(now);
       altDateStr = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(now);
     } else {
-      weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(now);
-      dateStr = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).format(now);
+      const loc = lang === 'en' ? 'en-US' : lang;
+      weekday = new Intl.DateTimeFormat(loc, { weekday: 'long' }).format(now);
+      dateStr = new Intl.DateTimeFormat(loc, { month: 'long', day: 'numeric', year: 'numeric' }).format(now);
       altDateStr = new Intl.DateTimeFormat('fa-IR-u-ca-persian', { day: 'numeric', month: 'short', year: 'numeric' }).format(now);
     }
   } catch {
@@ -79,19 +80,18 @@ export function getClockParts(lang = 'fa', now = new Date()) {
   return { time, seconds, dateStr, weekday, greetingKey, altDateStr };
 }
 
-export function wmoInfo(code, lang = 'fa') {
+export function wmoInfo(code) {
   const c = Number(code);
-  const fa = lang === 'fa';
-  if (c === 0) return { icon: '☀️', label: fa ? 'آفتابی و صاف' : 'Clear Sky' };
-  if (c === 1) return { icon: '🌤️', label: fa ? 'بیشتر صاف' : 'Mainly Clear' };
-  if (c === 2) return { icon: '⛅', label: fa ? 'نیمه‌ابری' : 'Partly Cloudy' };
-  if (c === 3) return { icon: '☁️', label: fa ? 'ابری' : 'Overcast' };
-  if (c === 45 || c === 48) return { icon: '🌫️', label: fa ? 'مه‌آلود' : 'Foggy' };
-  if (c >= 51 && c <= 57) return { icon: '🌦️', label: fa ? 'نم‌نم باران' : 'Drizzle' };
-  if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return { icon: '🌧️', label: fa ? 'بارانی' : 'Rain' };
-  if ((c >= 71 && c <= 77) || (c >= 85 && c <= 86)) return { icon: '❄️', label: fa ? 'برفی' : 'Snow' };
-  if (c >= 95) return { icon: '⛈️', label: fa ? 'رعدوبرق' : 'Thunderstorm' };
-  return { icon: '🌤️', label: fa ? 'معمولی' : 'Fair' };
+  if (c === 0) return { icon: '☀️', key: 'wmoClear' };
+  if (c === 1) return { icon: '🌤️', key: 'wmoMainlyClear' };
+  if (c === 2) return { icon: '⛅', key: 'wmoPartlyCloudy' };
+  if (c === 3) return { icon: '☁️', key: 'wmoOvercast' };
+  if (c === 45 || c === 48) return { icon: '🌫️', key: 'wmoFog' };
+  if (c >= 51 && c <= 57) return { icon: '🌦️', key: 'wmoDrizzle' };
+  if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return { icon: '🌧️', key: 'wmoRain' };
+  if ((c >= 71 && c <= 77) || (c >= 85 && c <= 86)) return { icon: '❄️', key: 'wmoSnow' };
+  if (c >= 95) return { icon: '⛈️', key: 'wmoThunder' };
+  return { icon: '🌤️', key: 'wmoFair' };
 }
 
 async function fetchJsonWithTimeout(url, timeoutMs = 7000) {

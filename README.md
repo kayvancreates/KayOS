@@ -6,8 +6,10 @@
 
 ### The Modern Glass Daily OS for OpenWrt Routers
 
+**English** · [فارسی](README.fa.md)
+
 **Your router shouldn't feel like a 2004 enterprise firewall.**  
-KayOS transforms any OpenWrt router into a calm, ultra-fast, offline-first **Modern Glass Daily Hub** — built natively on `uhttpd`, `ubus`, and `rpcd-mod-ucode` with zero Node.js, Python, or Docker overhead.
+KayOS turns an OpenWrt router into a calm, fast dashboard for the whole home: VPN, Wi-Fi, guests and devices, one tap away. It runs natively on the router, with no Node.js, Python or Docker.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Try%20Interactive%20UI-007AFF?style=for-the-badge)](https://kayvancreates.github.io/KayOS/)
 [![CI](https://img.shields.io/github/actions/workflow/status/kayvancreates/KayOS/ci.yml?style=for-the-badge&label=CI)](https://github.com/kayvancreates/KayOS/actions/workflows/ci.yml)
@@ -18,7 +20,7 @@ KayOS transforms any OpenWrt router into a calm, ultra-fast, offline-first **Mod
 <br />
 
 ### ✨ [Launch Interactive Live Demo (No Router Required) ↗](https://kayvancreates.github.io/KayOS/)
-*Test Dark/Light mode, 5 Custom Accent Colors, Persian RTL / English / Turkish locales, Smart DNS Profiles, Isolated Guest Wi-Fi, Recurring Schedules, Wi-Fi QR, Per-Device VPN Routing, and Standard User Mode right in your browser.*
+*Every screen works in your browser with sample data: switch VPN servers, pause a device, change the language or colors, or sign in as a Standard User.*
 
 <br />
 
@@ -38,21 +40,56 @@ Most router dashboards are built as once-a-year setup pages you dread opening. *
 
 ---
 
+## Screenshots
+
+Real screens from the [live demo](https://kayvancreates.github.io/KayOS/), with sample data.
+
+**Home:** connection, live speed, quick controls and your own widgets.
+
+<img src="docs/assets/screens/home.jpg" alt="KayOS Home with live speed, quick controls, clock and weather" width="100%" />
+
+**Devices:** choose VPN, direct or paused for each device, set a timer or a weekly schedule, and see today's usage.
+
+<img src="docs/assets/screens/devices.jpg" alt="KayOS Devices page with per-device routing, timers and schedules" width="100%" />
+
+**VPN:** OpenVPN, WireGuard and V2Ray in one place. Drop a file or paste a link, then connect.
+
+<img src="docs/assets/screens/vpn.jpg" alt="KayOS VPN page with saved profiles, Kill Switch and Smart Bypass" width="100%" />
+
+**On your phone:** dark or light, five accent colors, right-to-left layouts and instant Wi-Fi QR sharing.
+
+<img src="docs/assets/screens/mobile.jpg" alt="KayOS on a phone: Home, Wi-Fi QR code and the Persian light theme" width="100%" />
+
+**In your language:** nine languages, including right-to-left Persian and Arabic.
+
+<img src="docs/assets/screens/languages.jpg" alt="KayOS in Arabic, Russian and Chinese" width="100%" />
+
+---
+
+## Languages
+
+| | | |
+| :--- | :--- | :--- |
+| فارسی (Persian) | English | العربية (Arabic) |
+| Deutsch (German) | Español (Spanish) | Français (French) |
+| Русский (Russian) | Türkçe (Turkish) | 简体中文 (Simplified Chinese) |
+
+KayOS follows your browser's language on the first visit, and you can change it at sign-in or under **System → Appearance & Language**. The Arabic, German, Spanish, French, Russian, Turkish and Chinese texts were translated with AI and have not been checked by native speakers yet, so [corrections are very welcome](CONTRIBUTING.md).
+
+---
+
 ## What's New in v1.4
 
-- **Cleaner, Faster Modern Glass UI:** Unified top-right card switches (no repeated labels), crisp monochrome vector icons throughout (emoji-free), independent **Home & Guest Wi-Fi** cards with Show/Hide password toggles, preserved unsaved inputs across live refreshes, lazy per-tab data loading, paused polling in background tabs, partial DOM redraws, router-side caching, and persistent Standard User sessions across page reloads.
-- **True Isolated Guest Wi-Fi (`guest-ctl.sh`):** Guest Wi-Fi now runs on its own dedicated bridge/subnet (`br-kguest`), isolated DHCP pool, and firewall zone (`kayos_guest`) — guests get internet (and optional VPN/Kill Switch protection) while blocked from the router, home LAN, and upstream modem private subnets (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`).
-- **Instant Device Pause (`pause-ctl.sh`) & Recurring Schedules (`timer-tick.sh`):** A high-priority `nftables` forward hook drops existing open connections immediately when a device is paused or hits its recurring daily/weekly schedule — plus automatic **LED Night Mode** scheduling.
-- **Smart DNS Profiles (`dns-ctl.sh`):** 1-tap network-wide DNS switching (`Auto`, `Cloudflare`, `Google`, `Quad9`, `Shecan`, `Electro`, `403.online`, `Radar Game`, or `Custom IPv4`) cleanly integrated with automatic **Zero-DNS-Leak**.
-- **1-Tap Bypass Categories & URL Parsing (`bypass-ctl.sh`):** Toggle curated Bypass categories (`Iran Banking`, `Daily & Streaming`, `Gaming Direct Low-Ping`) in 1 tap, and paste full web URLs into custom bypass entries for automatic `dnsmasq-full` `nftset` domain matching.
-- **Custom Accent Colors & Modular Community Locales:** Choose from **5 curated Accent Colors** (`Blue`, `Purple`, `Green`, `Orange`, `Rose` — pre-painted with zero flicker and synced on the router) and add new languages via simple JSON packs in `rootfs/www/kayos/locales/` (ships with **Persian**, **English**, and **Turkish**; see [CONTRIBUTING.md](CONTRIBUTING.md)).
-- **SHA256-Verified Release Updates (`self-update.sh`):** The built-in updater only offers newer published GitHub Releases and verifies SHA256 checksums before applying.
+- **Cleaner, faster interface:** consistent switches and icons, passwords hidden until you reveal them, and input that no longer disappears during live refreshes.
+- **Isolated Guest Wi-Fi:** guests get their own network with internet only. They cannot reach the router or your home devices.
+- **Instant pause and weekly schedules:** pausing a device also cuts connections that are already open. Bedtime schedules repeat on the days you choose, for devices and for the router LED.
+- **Smart DNS profiles:** Cloudflare, Google, Quad9, Shecan, Electro, 403.online, Radar Game or your own, for the whole home.
+- **Bypass categories:** keep Iranian banking, daily and streaming sites, or gaming traffic outside the VPN with one tap. Pasted web addresses work too.
+- **Safer updates:** the updater only offers newer published releases and verifies their SHA256 checksum first.
 
 ---
 
 ## Feature Overview
-
-<img src="docs/assets/bento-features.png" alt="KayOS v1.4 Feature Bento Grid" width="100%" />
 
 ### 1. Customizable Daily Hub (Edit Mode + Widgets)
 - **Control Center Tiles:** Clickable circular icon buttons (jump straight to settings) paired with spring-animated switches that smoothly roll back on error.
@@ -66,8 +103,6 @@ Most router dashboards are built as once-a-year setup pages you dread opening. *
 
 ### 2. Mobile PWA, Instant Wi-Fi QR & Standard User Mode
 
-<img src="docs/assets/mobile-pwa-showcase.png" alt="KayOS v1.4 Mobile PWA, Wi-Fi QR, Accent Colors and Standard User Mode" width="100%" />
-
 - **Installable iPhone & Android Web App (PWA):** Full-bleed opaque Home Screen icon, concentric floating bottom tab bar, Dynamic Island & Safe Area support, and automatic Dark/Light status bar theming.
 - **Friendly Local Addresses:** Open **`http://kayos.local`** (via OpenWrt `umdns`/Bonjour — works even when your Mac/iPhone has VPN or Private DNS active!), plus **`http://kayos/`** and **`http://kayos.lan`**.
 - **One-Tap Wi-Fi QR Sharing:** Open a large, clean full-screen QR card for Home or isolated Guest Wi-Fi directly from Home with a Show/Hide password toggle.
@@ -77,8 +112,6 @@ Most router dashboards are built as once-a-year setup pages you dread opening. *
   - Admins decide per-router whether Standard Users are allowed to toggle/switch VPN or view the Home Wi-Fi QR code.
 
 ### 3. Multi-Engine VPN Hub, Smart DNS, Smart Bypass & Advanced KayOS
-
-<img src="docs/assets/vpn-and-advanced.png" alt="KayOS v1.4 Multi-Engine VPN Hub, Smart DNS, Bypass Categories and Advanced KayOS" width="100%" />
 
 - **OpenVPN:** Drag & drop `.ovpn` files directly into the browser, store credentials securely (`chmod 600`), toggle Kill Switch, and inspect live tunnel logs.
 - **WireGuard:** Drop `.conf` files and connect with kernel-level performance.
@@ -90,7 +123,7 @@ Most router dashboards are built as once-a-year setup pages you dread opening. *
 - **Per-Device VPN Routing, Instant Pause, Recurring Schedules, Traffic Stats & Wake-on-LAN:** Set every device to **`VPN`**, **`Direct (Bypass)`**, or **`Paused`** (drops open streams immediately via `pause-ctl.sh`), configure **recurring daily/weekly schedules**, track daily RX/TX usage per device via `nftables`, and wake LAN PCs with 1-tap WoL.
 - **1-Click Backup/Restore & SHA256-Verified Self-Updater:** Export/restore all KayOS settings in a compact `.tar.gz` archive and update KayOS straight from verified GitHub Releases inside the System tab.
 - **Advanced KayOS (Themed LuCI):** Need low-level OpenWrt controls? Open `/cgi-bin/luci/` — fully preserved and restyled in matching KayOS Glass.
-- **Custom Accent Colors, Themes & Modular Community Locales:** Instant **Persian (RTL) ↔ English (LTR) ↔ Turkish** switching with self-hosted **Vazirmatn** variable font, **5 curated Accent Colors**, 1-tap **Dark / Light** mode, and plug-in JSON locale packs (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- **Languages, themes and colors:** nine languages with right-to-left support, the self-hosted **Vazirmatn** font for Persian and Arabic, **Dark / Light** mode and 5 accent colors. More languages can be added as simple JSON files (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ---
 

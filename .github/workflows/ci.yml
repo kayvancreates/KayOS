@@ -37,7 +37,7 @@ jobs:
 
       - name: JSON validation
         run: |
-          for j in rootfs/usr/share/rpcd/acl.d/kayos.json rootfs/www/manifest.webmanifest rootfs/etc/umdns/kayos.json; do
+          for j in rootfs/usr/share/rpcd/acl.d/kayos.json rootfs/www/manifest.webmanifest rootfs/www/kayos/locales/*.json rootfs/etc/umdns/kayos.json; do
             echo "json.tool $j"
             python3 -m json.tool "$j" >/dev/null
           done
