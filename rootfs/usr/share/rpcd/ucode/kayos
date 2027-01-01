@@ -5,7 +5,7 @@ import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { statvfs } from 'luci.core';
 
-const KAYOS_VERSION = '1.4.0';
+const KAYOS_VERSION = '1.4.1';
 const KAYOS_DIR = '/etc/kayos';
 const OVPN_DIR = '/etc/kayos/openvpn';
 const WG_DIR = '/etc/kayos/wireguard';
