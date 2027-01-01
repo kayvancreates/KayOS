@@ -214,6 +214,10 @@ Contributions, new router tests, community translations ([CONTRIBUTING.md](CONTR
 - **Issues & PRs:** Open an issue or pull request right here on GitHub.
 - **Bug Reports:** Use the built-in **Report Bug** modal in the KayOS footer (auto-attaches safe non-sensitive router diagnostics) or email [`kayvancreates@gmail.com`](mailto:kayvancreates@gmail.com).
 
+## Support KayOS
+
+KayOS is free. If it helps you, you can [send a tip in crypto](https://kayvancreates.github.io/KayOS/#donate): USDT, TRX, BNB, BTC or ETH. A star on GitHub helps too.
+
 ---
 
 <div align="center">

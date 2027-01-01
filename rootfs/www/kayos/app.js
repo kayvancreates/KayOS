@@ -16,7 +16,14 @@ import {
   fetchRates
 } from './widgets.js';
 
-const DONATE_URL = '';
+// Donation addresses. Changing one means replacing its QR picture in kayos/wallets/ too.
+const EVM_ADDRESS = '0x50F17A814E0c5e6b0eF1A8A8be7eecaadFb37c9b';
+const WALLETS = {
+  tron: { name: 'Tron', coins: 'USDT (TRC20), TRX', address: 'TUosMncSXP43Wf74nKiNZv5Q7KBbdeUXL2', qr: 'kayos/wallets/tron.svg' },
+  bnb: { name: 'BNB Chain', coins: 'USDT (BEP20), BNB', address: EVM_ADDRESS, qr: 'kayos/wallets/evm.svg' },
+  bitcoin: { name: 'Bitcoin', coins: 'BTC', address: 'bc1q5al82kh7f6zypze7tm87jsgcaf2azk5pyzrxdp', qr: 'kayos/wallets/bitcoin.svg' },
+  ethereum: { name: 'Ethereum', coins: 'USDT (ERC20), ETH', address: EVM_ADDRESS, qr: 'kayos/wallets/evm.svg' }
+};
 const CREATOR_URL = 'https://github.com/Kayvancreates';
 const BUG_EMAIL = 'kayvancreates@gmail.com';
 const BYPASS_PRESETS = [
@@ -110,7 +117,8 @@ const state = {
   timerModal: null,
   qrModal: null,
   bugModal: { open: false, title: '', desc: '', file: null, previewUrl: '' },
-  donateModal: false,
+  donateModal: location.hash === '#donate', // the READMEs link here
+  donateNet: 'tron',
   wizard: { open: false, step: 1 },
   layout: (() => {
     try { return normalizeLayout(JSON.parse(localStorage.getItem('kayos_layout') || 'null')); }
@@ -149,6 +157,19 @@ function toast(msg, kind = 'ok') {
   el.textContent = msg;
   toastRoot.appendChild(el);
   setTimeout(() => el.remove(), 3200);
+}
+
+// The router is served over plain http, where browsers hide navigator.clipboard.
+// There, select the text on the page and use the older copy command; if that is
+// blocked too, the text stays selected so it can be copied by hand.
+async function copyText(text, sourceEl) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    getSelection().selectAllChildren(sourceEl);
+    return document.execCommand('copy');
+  }
 }
 
 function applyThemeAndLang() {
@@ -2277,14 +2298,32 @@ function renderModals() {
   }
 
   if (state.donateModal) {
+    const w = WALLETS[state.donateNet];
+    const warn = t('donateWarn')
+      .replace('{coins}', `<bdi dir="ltr">${w.coins}</bdi>`)
+      .replace('{network}', `<bdi dir="ltr">${w.name}</bdi>`);
     html += `
     <div class="modal-backdrop">
       <div class="modal-box">
-        <div class="card-title">❤️ ${t('donateModalTitle')}</div>
-        <div class="card-sub" style="font-size:13px;line-height:1.7;">${t('donateModalBody')}</div>
-        <div class="row-gap" style="justify-content:flex-end;">
-          <a class="btn" href="${CREATOR_URL}" target="_blank" rel="noopener">@Kayvancreates ↗</a>
-          <button type="button" class="btn btn-primary" data-action="close-modal">${t('cancel')}</button>
+        <div>
+          <div class="card-title">❤️ ${t('donateModalTitle')}</div>
+          <div class="card-sub">${t('donateModalBody')}</div>
+        </div>
+        <div class="field">
+          <label>${t('donateNetwork')}</label>
+          <div class="pill-group pill-group-fill donate-nets" dir="ltr">
+            ${Object.entries(WALLETS).map(([id, n]) => `<button type="button" class="pill-btn ${id === state.donateNet ? 'active' : ''}" aria-pressed="${id === state.donateNet}" data-donate-net="${id}">${n.name}</button>`).join('')}
+          </div>
+        </div>
+        <div class="donate-wallet">
+          <img src="${w.qr}" width="168" height="168" alt="QR: ${w.name}" />
+          <strong dir="ltr">${w.coins}</strong>
+          <code id="donate-address" class="mono" dir="ltr">${w.address}</code>
+        </div>
+        <div class="donate-warn">${warn}</div>
+        <div class="row-gap" style="justify-content:space-between;">
+          <button type="button" class="btn" data-action="close-modal">${t('cancel')}</button>
+          <button type="button" class="btn btn-primary" data-action="copy-donate" aria-live="polite">${t('donateCopy')}</button>
         </div>
       </div>
     </div>`;
@@ -2496,9 +2535,7 @@ function render(background = false) {
       </div>
       <div class="row-gap">
         <button type="button" class="btn" data-action="open-bug">🐞 ${t('bugBtn')}</button>
-        ${DONATE_URL
-          ? `<a class="btn btn-donate" href="${DONATE_URL}" target="_blank" rel="noopener">☕ ${t('donateBtn')}</a>`
-          : `<button type="button" class="btn btn-donate" data-action="open-donate">☕ ${t('donateBtn')}</button>`}
+        <button type="button" class="btn btn-donate" data-action="open-donate">☕ ${t('donateBtn')}</button>
       </div>
     </footer>
   </div>
@@ -2803,6 +2840,11 @@ function bindEvents() {
 
   appEl.querySelectorAll('[data-qr-which]').forEach(b => b.onclick = () => {
     state.qrModal = { which: b.dataset.qrWhich, showPass: false };
+    render();
+  });
+
+  appEl.querySelectorAll('[data-donate-net]').forEach(b => b.onclick = () => {
+    state.donateNet = b.dataset.donateNet;
     render();
   });
 
@@ -3445,6 +3487,13 @@ function bindEvents() {
         } else if (act === 'open-donate') {
           state.donateModal = true;
           render();
+        } else if (act === 'copy-donate') {
+          if (await copyText(WALLETS[state.donateNet].address, document.getElementById('donate-address'))) {
+            el.textContent = t('donateCopied');
+            setTimeout(() => { el.textContent = t('donateCopy'); }, 2000);
+          } else {
+            toast(t('donateCopyManual'), 'err');
+          }
         } else if (act === 'uplink-scan') {
           state.scanning = true;
           render();

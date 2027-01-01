@@ -98,6 +98,10 @@ sh -c "$(wget -qO- https://raw.githubusercontent.com/kayvancreates/KayOS/main/un
 
 مشکل یا پیشنهادتان را در [Issues](https://github.com/kayvancreates/KayOS/issues) بنویسید، یا از دکمهٔ «گزارش باگ» پایین پنل استفاده کنید. ترجمهٔ زبان‌های عربی، آلمانی، اسپانیایی، فرانسوی، روسی، ترکی و چینی با هوش مصنوعی انجام شده است و اصلاح آن‌ها کمک بزرگی است؛ روش کار در [CONTRIBUTING.md](CONTRIBUTING.md) آمده است.
 
+## حمایت از KayOS
+
+KayOS رایگان است. اگر به کارتان آمد، می‌توانید [با ارز دیجیتال از آن حمایت کنید](https://kayvancreates.github.io/KayOS/#donate): USDT، TRX، BNB، BTC یا ETH. ستاره دادن در GitHub هم کمک می‌کند.
+
 جزئیات فنی و معماری در [README انگلیسی](README.md) است.
 
 </div>

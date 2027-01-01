@@ -841,6 +841,12 @@ button, input, select, textarea {
   background: linear-gradient(135deg, rgba(255, 59, 48, 0.28), rgba(255, 149, 0, 0.28));
 }
 
+.donate-nets .pill-btn { padding-inline: 6px; }
+.donate-wallet { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.donate-wallet img { border-radius: 20px; border: 1px solid var(--border); }
+.donate-wallet code { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.donate-warn { font-size: 12px; line-height: 1.7; padding: 10px 14px; border-radius: var(--radius-md); background: rgba(255, 149, 0, 0.14); }
+
 /* Friendly Everyday Info Tooltips (Global Fixed Portal — Zero Stacking Context Clipping) */
 .field label, .card-title, .tile-title {
   display: inline-flex;
