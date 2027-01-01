@@ -75,6 +75,7 @@ chmod 0755 \
 	/usr/libexec/kayos/self-update.sh \
 	/usr/libexec/kayos/guest-ctl.sh \
 	/usr/libexec/kayos/pause-ctl.sh \
+	/usr/libexec/kayos/session-ctl.sh \
 	/etc/init.d/kayos-vpn \
 	/etc/init.d/kayos-singbox \
 	/etc/hotplug.d/iface/95-kayos-bypass

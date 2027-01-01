@@ -423,5 +423,7 @@
   "wmoThunder": "Tormenta",
   "wmoFair": "Buen tiempo",
   "demoBanner": "Demo interactiva (no necesitas un router — ¡haz clic en Cerrar sesión para probar el modo de usuario estándar!)",
-  "demoLuciNote": "Advanced KayOS (LuCI) está disponible en un router OpenWrt real"
+  "demoLuciNote": "Advanced KayOS (LuCI) está disponible en un router OpenWrt real",
+  "rememberLbl": "Mantener la sesión en este dispositivo",
+  "tipRemember": "Tu contraseña no se guarda; solo se mantiene la sesión en este dispositivo. KayOS volverá a pedirla si cierras sesión, si se reinicia el router o tras 14 días sin entrar. Actívalo solo en tus propios dispositivos."
 }

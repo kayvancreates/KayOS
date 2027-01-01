@@ -11,7 +11,8 @@
 		"description": "Restricted daily dashboard access for standard KayOS users",
 		"read": {
 			"ubus": {
-				"kayos": [ "probe", "memberOverview", "netCheck", "memberVpnList" ]
+				"kayos": [ "probe", "memberOverview", "netCheck", "memberVpnList" ],
+				"session": [ "destroy" ]
 			}
 		},
 		"write": {
@@ -27,7 +28,8 @@
 				"kayos": [ "*" ],
 				"system": [ "board", "info" ],
 				"network.interface": [ "dump" ],
-				"network.device": [ "status" ]
+				"network.device": [ "status" ],
+				"session": [ "destroy" ]
 			}
 		},
 		"write": {

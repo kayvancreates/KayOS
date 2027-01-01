@@ -28,7 +28,7 @@ COPYFILE_DISABLE=1 tar $ROOT_OWNER -C "$ROOTFS_DIR" -cf - . | ssh "$TARGET" "tar
 echo "Setting permissions, hostname, cache-busting, and restarting rpcd & uhttpd..."
 ssh "$TARGET" "LOCAL_SHA='$LOCAL_SHA'; LOCAL_VER='$LOCAL_VER';" '
 set -eu
-chmod 0755 /usr/libexec/kayos/openvpn-ctl.sh /usr/libexec/kayos/bypass-ctl.sh /usr/libexec/kayos/led-ctl.sh /usr/libexec/kayos/timer-tick.sh /usr/libexec/kayos/vpn-engines.sh /usr/libexec/kayos/vpn-dns.sh /usr/libexec/kayos/vpn-up.sh /usr/libexec/kayos/vpn-down.sh /usr/libexec/kayos/dns-ctl.sh /usr/libexec/kayos/watchdog-ctl.sh /usr/libexec/kayos/traffic-ctl.sh /usr/libexec/kayos/self-update.sh /usr/libexec/kayos/guest-ctl.sh /usr/libexec/kayos/pause-ctl.sh /etc/init.d/kayos-vpn /etc/init.d/kayos-singbox /etc/hotplug.d/iface/95-kayos-bypass
+chmod 0755 /usr/libexec/kayos/openvpn-ctl.sh /usr/libexec/kayos/bypass-ctl.sh /usr/libexec/kayos/led-ctl.sh /usr/libexec/kayos/timer-tick.sh /usr/libexec/kayos/vpn-engines.sh /usr/libexec/kayos/vpn-dns.sh /usr/libexec/kayos/vpn-up.sh /usr/libexec/kayos/vpn-down.sh /usr/libexec/kayos/dns-ctl.sh /usr/libexec/kayos/watchdog-ctl.sh /usr/libexec/kayos/traffic-ctl.sh /usr/libexec/kayos/self-update.sh /usr/libexec/kayos/guest-ctl.sh /usr/libexec/kayos/pause-ctl.sh /usr/libexec/kayos/session-ctl.sh /etc/init.d/kayos-vpn /etc/init.d/kayos-singbox /etc/hotplug.d/iface/95-kayos-bypass
 chmod 0644 /usr/share/rpcd/ucode/kayos /usr/share/rpcd/acl.d/kayos.json
 chmod 0700 /etc/kayos /etc/kayos/openvpn /etc/kayos/bypass /etc/kayos/wireguard /etc/kayos/singbox
 VER="$(date +%s)"

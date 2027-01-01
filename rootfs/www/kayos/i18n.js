@@ -424,7 +424,9 @@ export const STRINGS = {
     wmoThunder: 'رعدوبرق',
     wmoFair: 'معمولی',
     demoBanner: 'دموی تعاملی بدون نیاز به روتر (برای تست حالت کاربر عادی، خروج بزن!)',
-    demoLuciNote: 'بخش Advanced KayOS (LuCI) روی روتر واقعی OpenWrt در دسترس است'
+    demoLuciNote: 'بخش Advanced KayOS (LuCI) روی روتر واقعی OpenWrt در دسترس است',
+    rememberLbl: 'روی این دستگاه وارد بمانم',
+    tipRemember: 'رمزت ذخیره نمی‌شود؛ فقط این دستگاه وارد می‌ماند. اگر خروج بزنی، روتر ری‌استارت شود یا ۱۴ روز سراغ KayOS نیایی، دوباره رمز می‌خواهد. فقط روی دستگاه‌های خودت روشنش کن.'
   },
   en: {
     brand: 'KayOS',
@@ -851,7 +853,9 @@ export const STRINGS = {
     wmoThunder: 'Thunderstorm',
     wmoFair: 'Fair',
     demoBanner: 'Interactive demo (no router needed — click Sign Out to try Standard User Mode!)',
-    demoLuciNote: 'Advanced KayOS (LuCI) is available on a real OpenWrt router'
+    demoLuciNote: 'Advanced KayOS (LuCI) is available on a real OpenWrt router',
+    rememberLbl: 'Stay signed in on this device',
+    tipRemember: 'Your password is not stored; this device just stays signed in. KayOS asks again after you sign out, after the router restarts, or after 14 days without a visit. Turn it on only on your own devices.'
   }
 };
 

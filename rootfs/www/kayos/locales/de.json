@@ -423,5 +423,7 @@
   "wmoThunder": "Gewitter",
   "wmoFair": "Heiter",
   "demoBanner": "Interaktive Demo (kein Router nötig — klicke auf Abmelden, um den Modus für Standardnutzer auszuprobieren!)",
-  "demoLuciNote": "Advanced KayOS (LuCI) gibt es auf einem echten OpenWrt-Router"
+  "demoLuciNote": "Advanced KayOS (LuCI) gibt es auf einem echten OpenWrt-Router",
+  "rememberLbl": "Auf diesem Gerät angemeldet bleiben",
+  "tipRemember": "Dein Passwort wird nicht gespeichert; nur dieses Gerät bleibt angemeldet. KayOS fragt wieder danach, wenn du dich abmeldest, der Router neu startet oder du KayOS 14 Tage nicht öffnest. Nur auf eigenen Geräten einschalten."
 }

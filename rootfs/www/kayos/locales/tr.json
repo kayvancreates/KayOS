@@ -423,5 +423,7 @@
   "wmoThunder": "Gök Gürültülü Fırtına",
   "wmoFair": "Güzel Hava",
   "demoBanner": "Etkileşimli demo (yönlendirici gerekmez — Standart Kullanıcı Modu’nu denemek için Çıkış’a tıklayın!)",
-  "demoLuciNote": "Advanced KayOS (LuCI) gerçek bir OpenWrt yönlendiricide kullanılabilir"
+  "demoLuciNote": "Advanced KayOS (LuCI) gerçek bir OpenWrt yönlendiricide kullanılabilir",
+  "rememberLbl": "Bu cihazda oturumum açık kalsın",
+  "tipRemember": "Şifreniz kaydedilmez; yalnızca bu cihazda oturum açık kalır. Çıkış yaparsanız, yönlendirici yeniden başlarsa veya 14 gün girmezseniz KayOS şifreyi yeniden sorar. Yalnızca kendi cihazlarınızda açın."
 }

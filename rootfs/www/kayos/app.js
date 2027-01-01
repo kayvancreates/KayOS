@@ -611,8 +611,14 @@ function renderLogin() {
       </div>
 
       <div class="field">
-        <div class="pass-field"><input id="login-pass" type="${passType('login-pass')}" class="input" autocomplete="current-password" placeholder="${isMemberSel ? t('memberPassPh') : t('passwordPlaceholder')}" autofocus />${eyeBtn('login-pass')}</div>
+        <input class="visually-hidden" type="text" name="username" autocomplete="username" value="${isMemberSel ? 'user' : 'root'}" readonly tabindex="-1" aria-hidden="true" />
+        <div class="pass-field"><input id="login-pass" name="password" type="${passType('login-pass')}" class="input" autocomplete="current-password" placeholder="${isMemberSel ? t('memberPassPh') : t('passwordPlaceholder')}" autofocus />${eyeBtn('login-pass')}</div>
       </div>
+
+      <label class="switch-row">
+        <span>${t('rememberLbl')} ${infoTip('tipRemember')}</span>
+        <input id="login-remember" type="checkbox" role="switch" ${localStorage.getItem('kayos_remember') === '1' ? 'checked' : ''} />
+      </label>
 
       <button type="submit" class="btn btn-primary btn-lg">${t('loginBtn')}</button>
 
@@ -2988,11 +2994,13 @@ function bindEvents() {
 
   const loginForm = document.getElementById('login-form');
   if (loginForm) {
+    document.getElementById('login-remember').onchange = (e) => localStorage.setItem('kayos_remember', e.target.checked ? '1' : '0');
     loginForm.onsubmit = async (e) => {
       e.preventDefault();
       try {
         const useMember = !!state.probe?.member_enabled && state.loginRole === 'member';
-        await api.login(document.getElementById('login-pass').value, useMember ? 'user' : 'root');
+        const remember = document.getElementById('login-remember').checked;
+        await api.login(document.getElementById('login-pass').value, useMember ? 'user' : 'root', remember);
         sessionStorage.removeItem('kayos_logged_out');
         state.role = useMember ? 'member' : 'admin';
         state.authed = true;
@@ -3269,7 +3277,7 @@ function bindEvents() {
         } else if (act === 'logout') {
           shownPasswords.clear();
           sessionStorage.setItem('kayos_logged_out', '1');
-          api.clearSession();
+          await api.logout();
           state.authed = false;
           state.role = 'admin';
           state.editHome = false;

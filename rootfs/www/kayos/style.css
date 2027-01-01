@@ -1502,6 +1502,7 @@ input[type="checkbox"]:checked::before { transform: translateX(20px); }
 .login-head { display: flex; align-items: center; gap: 12px; }
 .login-head .brand-text { flex: 1; }
 .login-card .pill-group-fill .pill-btn { padding: 9px 12px; font-size: 13px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 .login-lang { align-self: center; }
 .lang-select { width: auto; min-width: 128px; }
 

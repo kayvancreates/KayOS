@@ -63,6 +63,12 @@ function runCmd(cmd) {
 	return out;
 }
 
+// Sign out other devices. It has to wait in the background, because rpcd keeps
+// the sessions and is busy until this call returns.
+function dropSessions(user, keepSid) {
+	runCmd('(sleep 3; /usr/libexec/kayos/session-ctl.sh drop ' + shellquote(user) + ' ' + shellquote(keepSid) + ') >/dev/null 2>&1 &');
+}
+
 // rpcd keeps this script loaded, so slow answers can be kept between calls
 const memo = {};
 
@@ -1958,6 +1964,7 @@ const methods = {
 			if (!fd) return { ok: false, error: 'Failed to invoke passwd' };
 			fd.write(`${pw}\n${pw}\n`);
 			const rc = fd.close();
+			if (rc == 0) dropSessions('root', req.args.ubus_rpc_session);
 			return { ok: (rc == 0) };
 		}
 	},
@@ -2227,6 +2234,7 @@ const methods = {
 			}
 			uci.commit('rpcd');
 			runCmd('/etc/init.d/rpcd reload >/dev/null 2>&1 || true');
+			if (!enabled || length(pass) > 0) dropSessions('user', null);
 
 			writeJsonFile(MEMBER_CONF_FILE, {
 				enabled: enabled,

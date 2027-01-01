@@ -423,5 +423,7 @@
   "wmoThunder": "雷雨",
   "wmoFair": "天气晴好",
   "demoBanner": "互动演示（不需要路由器，点击“退出登录”可体验普通用户模式！）",
-  "demoLuciNote": "Advanced KayOS (LuCI) 需要在真实的 OpenWrt 路由器上使用"
+  "demoLuciNote": "Advanced KayOS (LuCI) 需要在真实的 OpenWrt 路由器上使用",
+  "rememberLbl": "在此设备上保持登录",
+  "tipRemember": "不会保存你的密码，只是让此设备保持登录。退出登录、路由器重启或 14 天未访问后，KayOS 会再次要求输入密码。请仅在自己的设备上开启。"
 }
