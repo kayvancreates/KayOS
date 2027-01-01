@@ -162,13 +162,18 @@ function toast(msg, kind = 'ok') {
 // The router is served over plain http, where browsers hide navigator.clipboard.
 // There, select the text on the page and use the older copy command; if that is
 // blocked too, the text stays selected so it can be copied by hand.
+// Without sourceEl, the text goes through a temporary element instead.
 async function copyText(text, sourceEl) {
   try {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    getSelection().selectAllChildren(sourceEl);
-    return document.execCommand('copy');
+    const el = sourceEl || document.body.appendChild(document.createElement('pre'));
+    if (!sourceEl) el.textContent = text;
+    getSelection().selectAllChildren(el);
+    const ok = document.execCommand('copy');
+    if (!sourceEl) el.remove();
+    return ok;
   }
 }
 
@@ -3644,8 +3649,8 @@ function bindEvents() {
         } else if (act === 'copy-wifi') {
           const ssid = document.getElementById('wifi-ssid')?.value || '';
           const pass = document.getElementById('wifi-pass')?.value || '';
-          await navigator.clipboard?.writeText(`Wi-Fi: ${ssid}\nPassword: ${pass}`);
-          toast(t('copiedOk'));
+          if (await copyText(`Wi-Fi: ${ssid}\nPassword: ${pass}`)) toast(t('copiedOk'));
+          else toast(t('copyFailed'), 'err');
         } else if (act === 'device-rename') {
           state.renameModal = { mac: el.dataset.mac, nickname: el.dataset.nick, paused: el.dataset.paused === '1' };
           render();

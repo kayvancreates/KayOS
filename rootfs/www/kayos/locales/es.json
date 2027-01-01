@@ -121,6 +121,7 @@
   "finish": "Terminar",
   "savedOk": "Guardado correctamente",
   "copiedOk": "Copiado al portapapeles",
+  "copyFailed": "No se pudo copiar automáticamente. Cópialo a mano.",
   "ovpnImported": "Perfil de OpenVPN añadido",
   "ovpnDeleted": "Perfil eliminado",
   "authUpdated": "Datos de acceso actualizados",

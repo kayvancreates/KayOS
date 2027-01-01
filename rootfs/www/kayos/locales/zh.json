@@ -121,6 +121,7 @@
   "finish": "完成",
   "savedOk": "保存成功",
   "copiedOk": "已复制",
+  "copyFailed": "无法自动复制，请手动复制。",
   "ovpnImported": "OpenVPN 配置已导入",
   "ovpnDeleted": "配置已删除",
   "authUpdated": "账号信息已更新",

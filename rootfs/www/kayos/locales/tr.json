@@ -121,6 +121,7 @@
   "finish": "Bitir",
   "savedOk": "Başarıyla kaydedildi",
   "copiedOk": "Panoya kopyalandı",
+  "copyFailed": "Otomatik kopyalama engellendi. Lütfen elle kopyalayın.",
   "ovpnImported": "OpenVPN profili eklendi",
   "ovpnDeleted": "Profil silindi",
   "authUpdated": "Giriş bilgileri güncellendi",
