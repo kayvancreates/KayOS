@@ -80,6 +80,7 @@ KayOS follows your browser's language on the first visit, and you can change it 
 
 ## What's New in v1.4
 
+- **Stay signed in (v1.4.2):** skip the password on your own devices for 14 days. The password itself is never stored, and changing it signs out your other devices.
 - **Nine languages (v1.4.1):** Arabic, German, Spanish, French, Russian and Simplified Chinese join Persian, English and a completed Turkish. KayOS picks your browser's language on the first visit.
 - **Cleaner, faster interface:** consistent switches and icons, passwords hidden until you reveal them, and input that no longer disappears during live refreshes.
 - **Isolated Guest Wi-Fi:** guests get their own network with internet only. They cannot reach the router or your home devices.
