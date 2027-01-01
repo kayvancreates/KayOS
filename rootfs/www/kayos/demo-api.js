@@ -167,7 +167,7 @@ export async function demoProbe() {
   await delay(60);
   return {
     brand: 'KayOS',
-    version: '1.4.2',
+    version: '1.4.3',
     hostname: demo.hostname,
     model: 'Google WiFi (Gale) • Live Demo',
     release: '25.12.7',
@@ -205,7 +205,7 @@ export async function demoCall(method, params = {}, role = 'admin') {
         storage_total: 3686 * 1024 * 1024,
         storage_free: 3510 * 1024 * 1024,
         needs_password: false,
-        version: '1.4.2'
+        version: '1.4.3'
       },
       wan: { ...demo.wan, rx_bytes: demo.rxBytes, tx_bytes: demo.txBytes },
       lan: { ip: '192.168.2.1', netmask: '255.255.255.0' },
@@ -226,7 +226,7 @@ export async function demoCall(method, params = {}, role = 'admin') {
   if (method === 'memberOverview') {
     tickTraffic();
     return {
-      system: { hostname: demo.hostname, model: 'Google WiFi (Gale) • Live Demo', release: '25.12.7', uptime: nowSec - demo.uptimeBase, version: '1.4.2' },
+      system: { hostname: demo.hostname, model: 'Google WiFi (Gale) • Live Demo', release: '25.12.7', uptime: nowSec - demo.uptimeBase, version: '1.4.3' },
       wan: { up: demo.wan.up, proto: demo.wan.proto, rx_bytes: demo.rxBytes, tx_bytes: demo.txBytes },
       vpn: getActiveVpnInfo(),
       devices_online: demo.devices.filter(d => d.online && !d.paused).length,
@@ -431,7 +431,7 @@ export async function demoCall(method, params = {}, role = 'admin') {
   }
   if (method === 'systemBackupRestore') return { ok: true };
   if (method === 'systemCheckUpdate') {
-    return { ok: true, local_version: '1.4.2', remote_version: '1.4.2', remote_msg: 'v1.4.2', update_available: false };
+    return { ok: true, local_version: '1.4.3', remote_version: '1.4.3', remote_msg: 'v1.4.3', update_available: false };
   }
   if (method === 'systemDoUpdate') return { ok: true };
 
